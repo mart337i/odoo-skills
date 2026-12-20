@@ -16,24 +16,16 @@ migration.
 
 ## OCA Wiki Report-Relevant Changes By Version
 
-Extracted from the official OCA migration guides at
-`https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-<version>`.
-Line references point at that page. Apply every version you cross. Where a
-version below has no report-relevant item, the wiki has none: do not invent
-one for symmetry.
+Check the live [OCA migration guides](https://github.com/OCA/maintainer-tools/wiki)
+for each version crossed. Wiki line numbers refer to an earlier snapshot and may drift.
 
 - **8.0**: no report-relevant item. The 8.0 guide covers only the new API
   port, the `models`/`views`/`data` directory move, `icon.png`, the README
   template, and tests.
-- **9.0**: replace string selectors in XML by `name`, or another stable
-  attribute selector, whenever possible. For example, change
-  `<group string="x" position="after">` by `<group name="x" position="after">`.
-  Report template inheritance that positions nodes by a `string` selector
-  must move to a `name` selector. (wiki line 17)
-- **10.0**: the same `string` to `name` XML selector change (wiki line 24);
-  replace the `<openerp>`/`</openerp>` tags in XML files by
-  `<odoo>`/`</odoo>`, report data files included (wiki line 26); remove
-  `<data>` and `</data>` in XML files if `noupdate="0"` (wiki line 25).
+- **9.0**: use `name` or another stable attribute instead of `string` in
+  inheritance selectors. Remove redundant `<data>` wrappers when `noupdate="0"`.
+- **10.0**: repeat the selector cleanup and remove redundant `<data>` wrappers
+  when `noupdate="0"`. Replace the `<openerp>` root with `<odoo>` in report data files.
 - **11.0**: the `report` module has been split between `base` and `web`
   (wiki lines 23-31):
   - `ir.actions.report.xml` > `ir.actions.report`, as the model has changed.
@@ -95,8 +87,7 @@ one for symmetry.
   Reports, QWeb templates and website elements should be adapted if they
   use some Bootstrap 4 elements, as now Odoo is using Bootstrap 5. (wiki
   line 30)
-- **17.0**: the XML attributes `attrs` and `states` are no longer used, and
-  should be replaced by their equivalent Python expression under
+- **17.0**: XML views no longer accept `attrs` or `states`. Use Python expressions in
   `invisible`, `required` and/or `readonly`. For example,
   `attrs="{'invisible': [('name', '=', 'red')]}"` becomes
   `invisible="name == 'red'"`. (wiki line 26) The same guide also removes
@@ -109,25 +100,28 @@ one for symmetry.
   the report: do not assume a report's surrounding templates stayed
   unchanged.
 - **19.0**:
+  - Rename `Product Unit of Measure` to `Product Unit` in `digits=`,
+    `precision_get()` and QWeb `t-options` (`decimal_precision`). An unknown
+    name [silently defaults to 2 decimals](https://github.com/odoo/odoo/blob/19.0/odoo/addons/base/models/decimal_precision.py).
+    Check rendered quantities with a configured precision greater than 2.
   - on views, menus, actions and reports, replace the `groups_id` field by
-    `group_ids`. The technical models with this change are `res.users`,
-    `ir.ui.view`, `ir.ui.menu`, `ir.actions`, `ir.actions.report` and
-    `website.page.properties`. (wiki line 19)
-  - replace `odoo.osv.expression` by `odoo.fields.Domain` expressions
-    (wiki line 21), and replace traditional domain lists with `Domain`
-    objects in searches and `filtered_domain` for clearer syntax and better
-    optimization (wiki line 29). This reaches report action `domain`
-    evaluation and any custom search code the report calls.
+    `group_ids`. On `res.users`, this field holds direct assignments. Use
+    `has_group()` or `all_group_ids` for report checks that include implied groups.
+  - In Python report providers, replace `odoo.osv.expression` helpers with
+    `odoo.fields.Domain` (`from odoo.fields import Domain`).
   - if you override a search method and introspect its `operator` and
     `value` arguments, the domain optimizer may have changed the domain you
     receive, so the domain passed in the original search may not match
     (wiki line 28).
   - if your tests rely on demo data, it is no longer installed by default, so
     create the records the report needs in the test itself. (wiki line 42)
-- **20.0**: no report-relevant item. The 20.0 guide has four tasks, none of
-  which touches reports (wiki lines 14-17). Verify report behavior against
-  the Odoo 20 source and documentation; do not infer unsupported report
-  details from earlier guides.
+- **20.0**: apply the [OCA framework changes](https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-20.0)
+  to report workflows. Retest report data access after merging ACLs and rules
+  into `ir.access`. Set explicit `_test_user_groups` for `BaseCommon` tests.
+  Remove `report_file` from report action XML. Keep `report_name` for template lookup.
+  Check Material Symbols in shared templates against the actual PDF assets.
+  Separately, [Odoo 20 core](https://github.com/odoo/odoo/blob/20.0/odoo/addons/base/models/ir_actions_report.py)
+  still supports `qweb-pdf`; review custom `_run_wkhtmltopdf` overrides against `_run_pdf_engine*`.
 
 These notes are intentionally conservative. The target source, module
 dependencies, and rendered output remain authoritative. The full version

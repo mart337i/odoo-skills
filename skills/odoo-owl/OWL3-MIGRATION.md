@@ -1,6 +1,6 @@
 # OWL 1/2 To OWL 3 Migration
 
-OWL 3 migration guidance is version-sensitive. The OWL 2 to OWL 3 guide is marked draft upstream and was written primarily for Odoo's own codebase. Always verify local OWL/Odoo source and existing compatibility layers before editing.
+Start with the version guides: [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md) is a source for migration, not an OWL 3 target. For [Odoo 20 (OWL 3)](../odoo-20.0/references/odoo-20-owl-guide.md), check the bundled library and `addons/web/static/src/owl2/owl3_compatibility_layer.js`. The checklist targets native OWL 3, not temporary shims.
 
 ## Migration Workflow
 
@@ -23,22 +23,20 @@ State and reactivity:
 
 Props:
 
-- Built-in `this.props` is removed; call `props()` or `prop()` explicitly.
-- Static `props` and `defaultProps` are ignored; convert to `props(schema, defaults)`.
-- Props used for derived values often need to be signals for correct subscription.
+- Declare `props = useProps(schema)` or use `useProps.static(key, type)` for identity-stable props.
+- Move static `defaultProps` to `.optional(value)`. OWL 3 calls function defaults as factories: use `t.function().optional(() => callback)` to keep the callback itself.
+- Read `this.props.key` inside `computed` to track changes instead of copying the value once.
 - Props are readonly from the child perspective.
 
 Environment and services:
 
-- `this.env` is removed.
-- Replace `env`, `useEnv`, `useSubEnv`, and services with plugins where possible.
-- `providePlugins()` replaces subtree environment extension.
-- `plugin(SomePlugin)` replaces reading shared service/state from env.
+- Replace `this.env` and sub-environments with app plugins or `providePlugins([SomePlugin])` in an ancestor. Consume with `usePlugin(SomePlugin)`.
+- Odoo 20 bridges `this.env`, `useEnv`, `useSubEnv`, `useLayoutEffect`, `onWillRender` and `useComponent`. Its bundle also exposes `props`, `plugin` and `status`; don't rely on these names in standalone beta.3.
 
 Templates:
 
 - Rendering context generally requires `this.` for component properties/methods.
-- `t-esc` removed; use `t-out`.
+- Use `t-out` and `t-call-slot`. The Odoo 20 compiler still accepts deprecated `t-esc` and `t-slot`; standalone beta.3 rejects them.
 - Be careful when replacing `t-esc` in code that may run temporarily on OWL 2 and output objects.
 - `t-call` has stricter usage; verify local target syntax.
 - `t-portal` removed; use supported portal APIs/components for target version.
@@ -46,14 +44,14 @@ Templates:
 Refs and form bindings:
 
 - `t-ref` takes a signal or resource.
-- Replace `useRef("name")` with `signal(null)` and `t-ref="this.someRef"`.
+- Replace `useRef("name")` with `someRef = signal.ref()` and `t-ref="this.someRef"`.
 - Read refs with `this.someRef()`.
 - Use `Resource` for refs inside loops.
 - `t-model` takes a signal in OWL 3; adapt readers/writers accordingly.
 
 Lifecycle:
 
-- `onWillUpdateProps` removed; use `computed`, `useEffect`, or async patterns with cancellation.
+- `onWillUpdateProps` is still exported in Odoo 20 and deprecated in standalone beta.3. Prefer `computed` or `useEffect` and guard async writes with the [scope](OWL3-STATE-LIFECYCLE.md#async-cancellation).
 - `onWillRender` removed; use `computed` for precomputed values or a proper mounted/effect hook for side effects.
 - `onRendered` removed; use `onMounted` or `onPatched` depending on intent.
 - `this.render` removed; use reactive state instead of forced rendering.
@@ -89,23 +87,20 @@ increment() {
 }
 ```
 
-Static props to `props()`:
+Static props to `useProps()` (import `t` and `useProps` from `@odoo/owl`):
 
 ```js
-props = props(
-  {
-    name: t.string(),
-    "visible?": t.boolean(),
-  },
-  { visible: true }
-);
+props = useProps({
+  name: t.string(),
+  visible: t.boolean().optional(true),
+});
 ```
 
 Ref migration:
 
 ```js
 // OWL 3
-divRef = signal(null);
+divRef = signal.ref();
 
 setup() {
   onMounted(() => {

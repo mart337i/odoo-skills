@@ -22,7 +22,7 @@ Minimum viable addon:
 - `__init__.py`
 - `__manifest__.py`
 - relevant `models/` imports
-- `security/ir.model.access.csv` for persistent models
+- `security/ir.model.access.csv` through 19.0 or `security/ir.access.csv` in 20.0 for persistent models
 - views/actions/menus only when user-facing UI is required
 - tests when behavior is non-trivial or bug-prone
 

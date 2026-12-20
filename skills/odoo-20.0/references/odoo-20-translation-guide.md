@@ -28,11 +28,12 @@ Odoo supports multi-language through:
 
 | Format | Use                           |
 | ------ | ----------------------------- |
-| `.po`  | Portable Object (main format) |
-| `.pot` | Portable Object Template      |
-| `.csv` | For some data imports         |
+| `.po`  | Portable Object (import/export) |
+| `.pot` | Empty template (export only) |
+| `.csv` | Translation rows (import/export) |
+| `.tgz` | PO/POT archive (export only) |
 
-Odoo 20 adds a translation-mode module exposed through the command palette and a contextual UI oriented around Weblate. Prefer that UI for interactive module translation reviews, and keep CLI import/export for repeatable module artifacts.
+Odoo 20 also offers [Translation Mode](#odoo-20-translation-ui) for interactive Weblate reviews on test databases.
 
 ---
 
@@ -40,56 +41,52 @@ Odoo 20 adds a translation-mode module exposed through the command palette and a
 
 ### Basic Translation
 
-```python
-from odoo import _
+In model methods, prefer `self.env._()` to translate immediately in the environment's language. `from odoo import _` also translates immediately but infers the language from the caller.
 
+```python
 def my_method(self):
-    message = _("Hello World")
-    return message
+    return self.env._("Hello World")
 ```
 
 ### Translation with Parameters
 
 ```python
-# Old style (still works)
-message = _("Hello %s") % name
-
-# New style (recommended)
-message = _("Hello %(name)s") % {'name': name}
+message = self.env._("Hello %s", name)
+message = self.env._("Hello %(name)s", name=name)
 ```
 
 ### Lazy Translation
 
-```python
-from odoo import _
+For module-level constants, defer translation until an environment is available:
 
-# Lazy translation (evaluated when displayed, not when imported)
-ERROR_MESSAGE = _("Error occurred")
+```python
+from odoo.tools.translate import LazyTranslate
+
+_lt = LazyTranslate(__name__)
+ERROR_MESSAGE = _lt("Error occurred")
 
 def my_method(self):
-    # ERROR_MESSAGE is translated when needed
-    return {'error': ERROR_MESSAGE}
+    return {'error': self.env._(ERROR_MESSAGE)}
 ```
 
 ### Multi-Line Translation
 
 ```python
-message = _(
+message = self.env._(
     "This is a long message "
     "that spans multiple lines"
 )
 ```
 
-### Context Translation
+### Translation Context
 
-```python
-# Provide context for translators
-message = _("Cancel", default_code="refund_cancel")
-```
+Odoo looks up a literal source string within the caller's module. Keyword arguments supply placeholder values, not translation context. Use distinct wording for different meanings.
 
 ---
 
 ## JavaScript Translations
+
+Pass a literal to `_t()` so the extractor can find it. Supply dynamic values separately.
 
 ### Basic Translation
 
@@ -107,19 +104,15 @@ const message = _t("Hello %(name)s", { name: "John" });
 
 ### Lazy Translation
 
-```javascript
-import { lazyTranslation } from "@web/core/l10n/translation";
-
-const lt = lazyTranslation(() => _t("Error occurred"));
-```
-
-### Class Translation
+Before translations load, `_t()` returns a `LazyTranslatedString`. Avoid early string conversion. A getter can translate at the point of use:
 
 ```javascript
-import { _lt } from "@web/core/l10n/translation";
+import { _t } from "@web/core/l10n/translation";
 
 class MyClass {
-  errorMessage = _lt("Error occurred");
+  get errorMessage() {
+    return _t("Error occurred");
+  }
 }
 ```
 
@@ -135,11 +128,14 @@ class MyClass {
 </template>
 ```
 
-### Translate in Code
+### Translate Formatted Text
+
+Server QWeb extracts static text and attributes such as `t-valuef.translate`, not literals inside `t-out` expressions. Use `t-translation="off"` to exclude static text.
 
 ```xml
 <template id="my_template">
-    <h1><t t-out="translate('Hello World')"/></h1>
+    <t t-set="greeting" t-valuef.translate="Hello {{ record.name }}"/>
+    <h1 t-out="greeting"/>
 </template>
 ```
 
@@ -174,12 +170,12 @@ description = fields.Text(translate=True)
 
 ### Translation Options
 
-```python
-# Enable translation
-name = fields.Char(translate=True)
+`translate=True` translates a whole `Char` or `Text` value (`model` entries). With default sanitization, `fields.Html(translate=True)` automatically uses `html_translate` to extract individual terms (`model_terms` entries). The explicit equivalent is:
 
-# Translation with context (Odoo 20+)
-notes = fields.Text(translate=True, translation_modifiable=True)
+```python
+from odoo.tools.translate import html_translate
+
+notes = fields.Html(translate=html_translate)
 ```
 
 ### Read Translated Field
@@ -204,41 +200,38 @@ print(record_fr.name)  # French name
 
 ### Export Translations
 
-**Via CLI**:
+Export an installed module. Language-specific exports and CLI imports require an active language (see [Languages](#languages)).
 
 ```bash
-odoo-bin -d mydb -l fr --i18n-export=fr --stop-after-init
+odoo-bin i18n export my_module -d mydb -o my_module.pot
+odoo-bin i18n export my_module -d mydb -l fr -o fr.po
 ```
 
-**Via UI**:
+Without `-o`, Odoo writes each module's `i18n/<module>.pot` by default or `i18n/<iso_code>.po` for a selected language. `-o` combines modules into one file for one language.
 
-1. Settings → Translations → Export Translations
-2. Select language
-3. Choose file format (PO)
-4. Export
+**Developer mode:** Settings → Translations → Import / Export → Export Translation. Choose a language or New Language (empty template), format and scope (Module or Model).
 
 ### Import Translations
 
-**Via CLI**:
-
 ```bash
-odoo-bin -d mydb -l fr --i18n-import=/path/to/fr.po --stop-after-init
+odoo-bin i18n import /path/to/fr.po -d mydb -l fr
 ```
 
-**Via UI**:
+CLI import accepts `.po` and `.csv` and preserves existing translations by default. Add `--overwrite` to replace eligible values. Existing translations on `noupdate` records remain protected.
 
-1. Settings → Translations → Import Translations
-2. Select language
-3. Upload PO file
-4. Import
+**Developer mode:** Settings → Translations → Import / Export → Import Translation. Enter the language name and code (`fr_FR`), attach the file and review **Overwrite Existing Terms** (on by default). The wizard can activate or create the language.
 
 ### Update Translations
 
-**Via CLI**:
+For a module update, `--i18n-overwrite` requires `-u` and respects `noupdate`. Omit it to preserve existing terms.
 
 ```bash
-odoo-bin -d mydb -l fr --i18n-overwrite --stop-after-init
+odoo-bin -d mydb -u my_module --i18n-overwrite --stop-after-init
 ```
+
+**Python and JavaScript:** Database imports process `model` and `model_terms` rows and skip `code`, even with overwrite. Keep code translations in the addon's `i18n/fr.po` with the exported `odoo-python` or `odoo-javascript` comments. Odoo caches these terms from PO files. Restart workers after changes and reload the browser for JavaScript.
+
+**Website JavaScript:** Website pages load a subset of backend translations. If your addon is missing, extend the `ir.http` class method `_get_translation_frontend_modules_name()` and return `super()._get_translation_frontend_modules_name() + ['my_module']`.
 
 ### Multilingual Field Import/Export
 
@@ -257,7 +250,7 @@ When testing multilingual import/export:
 
 ## Odoo 20 Translation UI
 
-- Install the Translation Mode module when interactive translation review is needed.
+- Install `test_translation_mode` only on a test database with multiple languages. It inserts invisible metadata in translated strings.
 - Activate translation mode from the command palette and use the contextual UI for text and HTML fields.
 - Use the translation wizard for business records with translatable text/HTML content.
 - For QWeb reports, prefer block-level review that keeps technical context visible; then render the report in each target language to catch layout regressions.
@@ -268,10 +261,19 @@ When testing multilingual import/export:
 
 ### Install Language
 
-```python
-# Load language
-language = self.env['res.lang'].load_lang(self.env.cr, self._uid, 'fr_FR')
+```bash
+odoo-bin i18n loadlang -d mydb -l fr
 ```
+
+`loadlang` and the Python helper below use `base.language.install` to activate the language and load installed modules' terms. The wizard defaults to `overwrite=True`, so reloading can replace custom translations.
+
+```python
+from odoo.tools.translate import load_language
+
+load_language(self.env.cr, 'fr_FR')
+```
+
+For activation alone, `self.env['res.lang']._activate_lang('fr_FR')` enables an existing language without loading terms. `_activate_and_install_lang('fr_FR')` loads terms only when reactivating an inactive language.
 
 ### Available Languages
 
@@ -296,7 +298,7 @@ context_lang = self.env.context.get('lang', 'en_US')
 
 ```python
 # GOOD
-message = _("Hello World")
+message = self.env._("Hello World")
 
 # BAD
 message = "Hello World"
@@ -306,30 +308,30 @@ message = "Hello World"
 
 ```python
 # GOOD
-message = _("Hello %(name)s") % {'name': name}
+message = self.env._("Hello %(name)s", name=name)
 
 # BAD
-message = _("Hello ") + name
+message = self.env._("Hello ") + name
 ```
 
 ### Provide Context When Needed
 
 ```python
-# GOOD (with context)
-message = _("Cancel", default_code="refund_cancel")
+# GOOD (specific action)
+message = self.env._("Cancel refund")
 
 # BAD (ambiguous)
-message = _("Cancel")
+message = self.env._("Cancel")
 ```
 
 ### Don't Concatenate Translations
 
 ```python
 # BAD
-message = _("Hello ") + name + _("!")
+message = self.env._("Hello ") + name + self.env._("!")
 
 # GOOD
-message = _("Hello %(name)s!") % {'name': name}
+message = self.env._("Hello %(name)s!", name=name)
 ```
 
 ---
@@ -349,5 +351,6 @@ message = _("Hello %(name)s!") % {'name': name}
 
 ## References
 
-- Odoo 20 translation documentation
+- [Odoo 20 translations](https://www.odoo.com/documentation/20.0/developer/howtos/translations.html)
+- Source: `odoo/cli/i18n.py`, `odoo/tools/translate.py`, `odoo/addons/base/models/res_lang.py`, `addons/web/static/src/core/l10n/translation.js`
 - GNU gettext documentation

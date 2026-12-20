@@ -107,35 +107,39 @@ access_my_model_manager,my.model manager,my.model,my_module.group_my_module_mana
 
 Access domains are the Odoo 20 replacement for separate record-rule records in normal module security data. Put record restrictions directly on the relevant `ir.access` row.
 
-An empty `domain` means unrestricted access for that access row. A non-empty domain is evaluated with the same contextual variables used by core access CSVs.
+For each operation, `_access_domain()` combines matching group permissions with OR, then intersects them with all global restrictions (AND). No matching permission means no access. An empty `domain` matches every record, so a broad group grant can defeat a narrower group grant.
 
 ### Domain Variables
 
 | Variable      | Description                                     |
 | ------------- | ----------------------------------------------- |
-| `time`        | Python's `time` module                          |
+| `time`        | Time helper from `odoo.tools.safe_eval` (present in `ir.access._eval_context()`, unlike Odoo 19's `ir.rule`) |
 | `user`        | Current user (singleton recordset)              |
 | `company_id`  | Current user's selected company (single id)     |
-| `company_ids` | All companies the user has access (list of ids) |
+| `company_ids` | Currently enabled companies (`env.companies.ids`) |
 
-### Example: Multi-Company Access
+### Example: Multi-Company Restriction
+
+Leave the group empty to restrict existing grants to enabled companies. The CSV and XML are alternatives. When updating an existing XML ID, explicitly clear `group_id`: omitting it preserves the old grant.
 
 ```csv
 id,name,model_id,group_id/id,operation,domain
-my_model_company_access,my.model company,my.model,base.group_everyone,crud,"['|', ('company_id', 'parent_of', company_ids), ('company_id', '=', False)]"
+my_model_company_access,my.model company,my.model,,crud,"[('company_id', 'in', company_ids)]"
 ```
 
 ```xml
 <record id="my_model_company_access" model="ir.access">
     <field name="name">My Module: multi-company</field>
     <field name="model_id" ref="model_my_model"/>
-    <field name="group_id" ref="base.group_everyone"/>
+    <field name="group_id" eval="False"/>
     <field name="operation">crud</field>
-    <field name="domain">['|', ('company_id', 'parent_of', company_ids), ('company_id', '=', False)]</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
 </record>
 ```
 
-### Example: User-Only Records
+### Example: Grant Access to Assigned Records
+
+Use this instead of the creator-based user grant above if assignment determines access. Installing both would allow records matching either condition.
 
 ```xml
 <record id="my_model_user_access" model="ir.access">
@@ -190,41 +194,28 @@ notes = fields.Text('Internal Notes', groups='base.group_system')
 
 ### Unsafe Public Methods
 
-Any public method can be executed via RPC call. Methods starting with `_` are not callable from action buttons or external API.
+Treat public model methods, record IDs and arguments as RPC inputs. Prefix new internal helpers with `_`. Use `@api.private` to block RPC on an existing public name or ORM method. Neither convention authorizes the caller.
+
+Check record access and business permissions in the caller's environment. If the transition itself is restricted, enforce it on direct writes too.
 
 ```python
-# BAD: this method is public and arguments can not be trusted
-def action_done(self):
-    if self.state == "draft" and self.env.user.has_group('base.manager'):
-        self._set_state("done")
+from odoo.exceptions import AccessError, UserError
 
-# GOOD: keep internal helpers private and enforce authorization in public methods
-def _set_state(self, new_state):
-    self.sudo().write({"state": new_state})
+def action_done(self):
+    self.ensure_one()
+    self.check_access('write')
+    if not self.env.user.has_group('base.group_system'):
+        raise AccessError(self.env._('Administrator access required.'))
+    if self.state != 'draft':
+        raise UserError(self.env._('Only drafts can be completed.'))
+    return self.write({'state': 'done'})
 ```
 
 ### Bypassing the ORM
 
 **Never** use the database cursor directly when the ORM can do the same thing!
 
-#### Wrong (very bad)
-
-```python
-# SQL injection vulnerability
-self.env.cr.execute('SELECT id FROM auction_lots WHERE auction_id in (' +
-                    ','.join(map(str, ids)) + ') AND state=%s AND obj_price > 0',
-                    ('draft',))
-```
-
-#### Better (no injection, but still wrong)
-
-```python
-self.env.cr.execute('SELECT id FROM auction_lots WHERE auction_id in %s '
-                    'AND state=%s AND obj_price > 0',
-                    (tuple(ids), 'draft',))
-```
-
-#### Best (use ORM)
+#### Preferred: use the ORM
 
 ```python
 auction_lots_ids = self.search([
@@ -234,42 +225,24 @@ auction_lots_ids = self.search([
 ]).ids
 ```
 
-#### Using SQL class (recommended)
+#### SQL injection and access control
+
+If SQL is unavoidable, bind values with `odoo.tools.SQL`. Never concatenate or interpolate input into SQL. Parameter binding does not enforce `ir.access` domains or field permissions. Limit SQL to authorized records and readable fields. For example, given the lot IDs from the ORM search above:
 
 ```python
 from odoo.tools import SQL
 
-auction_lots_ids = self.env.execute_query(SQL("""
-    SELECT id FROM auction_lots
-    WHERE auction_id IN %s AND state = %s AND obj_price > 0
-""", tuple(ids), 'draft'))
+ordered_ids = []
+if auction_lots_ids:
+    self.flush_model(['obj_price'])
+    rows = self.env.execute_query(SQL(
+        'SELECT id FROM %s WHERE id IN %s ORDER BY obj_price DESC, id',
+        SQL.identifier(self._table), tuple(auction_lots_ids),
+    ))
+    ordered_ids = [row[0] for row in rows]
 ```
 
-### SQL Injections
-
-**Never** use Python string concatenation (+) or interpolation (%) for SQL queries.
-
-Use psycopg2 parameter passing or `odoo.tools.SQL` wrapper.
-
-```python
-# BAD: SQL injection vulnerability
-self.env.cr.execute('SELECT distinct child_id FROM account_account_consol_rel '
-                    'WHERE parent_id IN ('+','.join(map(str, ids))+')')
-
-# GOOD: use parameter passing
-self.env.cr.execute('SELECT DISTINCT child_id '
-                    'FROM account_account_consol_rel '
-                    'WHERE parent_id IN %s',
-                    (tuple(ids),))
-
-# BETTER: use SQL wrapper
-from odoo.tools import SQL
-self.env.cr.execute(SQL("""
-    SELECT DISTINCT child_id
-    FROM account_account_consol_rel
-    WHERE parent_id IN %s
-""", tuple(ids)))
-```
+Skip empty ID lists to avoid `IN ()`. `execute_query()` returns `list[tuple]`, even for one column. Use `execute_query_dict()` for named columns. For this simple ordering, prefer `search(..., order='obj_price DESC, id')`.
 
 ### Building Domains
 
@@ -282,9 +255,9 @@ security_domain = [('user_id', '=', self.env.uid)]
 domain += security_domain  # can have side effects
 self.search(domain)
 
-# GOOD: use Domain class
+# GOOD: combine server-defined filters rather than accepting a raw domain
 from odoo.fields import Domain
-domain = Domain(...)
+domain = Domain('state', '=', 'draft')
 domain &= Domain('user_id', '=', self.env.uid)
 self.search(domain)
 ```
@@ -316,6 +289,7 @@ Avoid using `t-raw` for rich-text content - it's an XSS vector.
 
 ```python
 from markupsafe import Markup
+from odoo.tools import html_escape
 
 # data is TEXT
 code = html_escape(data)  # Convert to CODE
@@ -325,6 +299,7 @@ self.website_description = Markup("<strong>%s</strong>") % code
 **Sanitizing** converts CODE to SAFER CODE (but not necessarily safe).
 
 ```python
+from markupsafe import Markup
 from odoo.tools import html_sanitize
 
 code = Markup("<p class='text-warning'>Important</p>")
@@ -333,39 +308,28 @@ html_sanitize(code, strip_classes=True)  # => Markup('<p>Important</p>')
 
 ### Evaluating Content
 
-Avoid `eval()` - use `ast.literal_eval()` for parsing.
+Never evaluate untrusted expressions with `eval()` or `safe_eval()`. For bounded Python literal data, use `ast.literal_eval()` and validate the resulting structure and allowed fields before use.
 
 ```python
-# BAD: very bad
-domain = eval(self.filter_domain)
-
-# BETTER: still not recommended
-from odoo.tools import safe_eval
-domain = safe_eval(self.filter_domain)
-
-# GOOD: use literal_eval
 from ast import literal_eval
 domain = literal_eval(self.filter_domain)
 ```
 
 ### Accessing Object Attributes
 
-Use `__getitem__` instead of `getattr()` for dynamic field access.
+Allowlist field names and use `record[field_name]` in the caller's environment. `getattr()` also exposes non-field attributes.
 
 ```python
-# BAD: unsafe, can access any attribute
-def _get_state_value(self, res_id, state_field):
-    record = self.sudo().browse(res_id)
-    return getattr(record, state_field, False)
-
-# GOOD: safer
-def _get_state_value(self, res_id, state_field):
-    record = self.sudo().browse(res_id)
-    return record[state_field]
+def _get_display_value(self, field_name):
+    self.ensure_one()
+    if field_name not in ('name', 'state'):
+        raise ValueError('Unsupported field')
+    self.check_access('read')
+    return self[field_name]
 ```
 
 ---
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/security.rst`
+- Odoo 20 source: `odoo/addons/base/models/ir_access.py`, `odoo/addons/base/security/ir.access.csv`, `odoo/orm/models.py`, `odoo/orm/decorators.py`, `odoo/orm/environments.py`, `odoo/tools/misc.py`.

@@ -17,11 +17,11 @@ Before writing tests:
 
 ## Choose The Test Type
 
-- Use `TransactionCase` for most model/business-logic tests. Each test runs in a savepoint and rolls back.
+- Use `TransactionCase` for most model/business-logic tests. One transaction per class, rollback to a savepoint after each method, no commit at class cleanup. Share expensive fixtures via `setUpClass`.
 - Use `AccountTestInvoicingCommon` for accounting tests needing companies, products, partners, taxes, journals, or invoices.
 - Use `Form` helper when testing default values, onchanges, form validations, One2many/Many2many form behavior, or user-like form flows.
-- Use `HttpCase` for browser, tour, website, portal, controller, or full UI flows.
-- Use `SingleTransactionCase` only for read-only suites or expensive setup where cross-test state is acceptable.
+- Use `HttpCase` for HTTP requests (`url_open`) or browser flows (`browser_js`, `start_tour`). Only the browser helpers launch Chrome.
+- `SingleTransactionCase` (17–19 only) rolls back at class end, so writes leak between methods. It is unavailable in 20.
 - Use `unittest.mock.patch`/`MagicMock` for external APIs, payment gateways, OAuth, webhooks, file system, time, or slow services. Do not mock Odoo internals unless there is no better seam.
 
 ## Required Structure
@@ -53,7 +53,7 @@ Every new `test_*.py` must be imported from `tests/__init__.py`, or the Odoo tes
 
 ## Tags
 
-Default pattern for post-install module tests:
+Odoo base cases default to `standard` plus `at_install` in 17–19 or `post_install` in 20. To run only after all modules are installed across these versions:
 
 ```python
 from odoo.tests import tagged

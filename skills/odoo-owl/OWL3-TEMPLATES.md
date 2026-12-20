@@ -1,6 +1,6 @@
 # OWL 3 Templates
 
-OWL templates use QWeb-style XML syntax with OWL-specific directives. Verify local OWL/Odoo version before applying OWL 3-specific syntax.
+For addons read the [Odoo 20 guide](../odoo-20.0/references/odoo-20-owl-guide.md) first. [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md) uses `t-slot`, named refs and no `.passive` template modifier. Use `useExternalListener` with `{ passive: true }` there.
 
 ## Template Basics
 
@@ -18,7 +18,7 @@ Valid:
 Invalid:
 
 ```xml
-<p t-if="console.log(1)">Not valid</p>
+<p t-if="if (this.ready()) return true;">Not valid</p>
 ```
 
 ## Core Directives
@@ -34,10 +34,10 @@ Invalid:
 OWL-specific directives:
 
 - `t-component`, `t-props`: dynamic components and props.
-- `t-ref`: DOM/component refs.
+- `t-ref`: bind a DOM element to a `signal.ref()` or a `Resource`.
 - `t-on-*`: event handling.
-- `t-call-slot`, `t-set-slot`, `t-slot-scope`: slots.
-- `t-model`: form bindings.
+- `t-set-slot` supplies a slot; `<t t-call-slot="name"/>` renders it. Use `t-slot-scope` for slot parameters.
+- `t-model`: pass a writable signal, e.g. `<input t-model="this.name"/>`.
 - `t-tag`: dynamic tag names.
 - `t-custom-*`: custom directives.
 
@@ -65,13 +65,7 @@ Always use stable `t-key` values for dynamic lists. Keys should be unique string
 
 Avoid index keys for reorderable lists because they can lose DOM state such as selection, input value, scroll position, or animation state.
 
-For `Set` or other iterables, convert to an array in templates if the local OWL version requires it:
-
-```xml
-<t t-foreach="[...this.items]" t-as="item" t-key="item.id">
-  ...
-</t>
-```
+`t-foreach` accepts iterables directly, including sets and generators. For a `Map` with `t-as="item"`, `item` is the key and `item_value` is the value. For a collection signal, iterate `this.items()`.
 
 ## Events
 

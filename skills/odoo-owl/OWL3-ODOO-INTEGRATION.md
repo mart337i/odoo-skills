@@ -1,6 +1,6 @@
 # OWL 3 And Odoo Integration
 
-Use this when OWL code lives inside an Odoo addon. Verify local Odoo/OWL version before applying OWL 3 patterns.
+Start with the [Odoo 20 guide](../odoo-20.0/references/odoo-20-owl-guide.md) for OWL 3 addons. For [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md), use its service and hook examples instead.
 
 ## Version Detection
 
@@ -47,8 +47,8 @@ Inspect the target Odoo source for the current patterns before choosing APIs. De
 
 When integrating with Odoo web client:
 
-- Register components/widgets/actions in the appropriate Odoo registry for that version.
-- Use Odoo-provided services/hooks when the local version exposes them.
+- Register `<widget>` descriptors (`component`, `extractProps`) in `view_widgets`, field descriptors in `fields`, and client actions in `actions`.
+- Odoo 20 registers `ORM` and `NotificationPlugin` in the `services` resource. Import each plugin from its own module and consume it with `usePlugin`. Standalone apps must supply their own providers. Import `rpc` from `@web/core/network/rpc` for controller calls.
 - Keep data access behind services/models instead of embedding RPC details in deep UI components.
 - Keep component props narrow and explicit.
 - Avoid direct DOM manipulation except at integration boundaries with external libraries.

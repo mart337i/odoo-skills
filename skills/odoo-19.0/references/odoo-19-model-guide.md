@@ -21,14 +21,13 @@ Guide for working with Odoo 19 ORM, recordsets, CRUD operations, and domain filt
 
 ### Defining a Model
 
-> **Odoo 19 Change**: `_name` is now **optional**. Odoo derives it automatically from the CamelCase class name (each capital letter → `.` separator). E.g. `ResPartner` → `res.partner`, `SaleOrder` → `sale.order`.
+Declare `_name` for new models. A string `_inherit` supplies the name for an in-place extension. Otherwise, omitting `_name` triggers a warning and a fallback derived from the class name (`MyModel` → `my.model`).
 
 ```python
 from odoo import models, fields
 
-# Odoo 19: _name auto-derived from class name
 class MyModel(models.Model):
-    # _name = 'my.model'  ← auto-derived, can be omitted
+    _name = 'my.model'
     _description = 'My Model'
 
     field1 = fields.Char()
@@ -48,7 +47,7 @@ class CustomNameModel(models.Model):
 
 | Attribute       | Description                                                                   |
 | --------------- | ----------------------------------------------------------------------------- |
-| `_name`         | Model name (**optional in Odoo 19** — auto-derived from CamelCase class name) |
+| `_name`         | Explicit model name for a new model                                           |
 | `_description`  | Model description                                                             |
 | `_order`        | Default sort order                                                            |
 | `_rec_name`     | Field to use as name representation                                           |
@@ -59,7 +58,7 @@ class CustomNameModel(models.Model):
 | `_auto`         | Auto-create database table                                                    |
 | `_abstract`     | Abstract model                                                                |
 | `_transient`    | Transient model                                                               |
-| `_parent_store` | Enable parent_path field                                                      |
+| `_parent_store` | Maintain the declared `parent_path` field                                     |
 | `_fold_name`    | Field for kanban fold                                                         |
 
 ### Model Types
@@ -110,7 +109,7 @@ name = fields.Char(default=lambda self: self._default_name())
 | ----------------- | ---------------------------- | --------------------------- |
 | **Basic**         |                              |                             |
 | Boolean           | `fields.Boolean()`           | True/False                  |
-| Char              | `fields.Char()`              | String (limited length)     |
+| Char              | `fields.Char()`              | Single-line string          |
 | Float             | `fields.Float()`             | Floating-point number       |
 | Integer           | `fields.Integer()`           | Integer                     |
 | **Advanced**      |                              |                             |
@@ -161,24 +160,28 @@ nickname = fields.Char(related='partner_id.name', store=True)
 | `write_date`   | datetime | Last update timestamp |
 | `write_uid`    | Many2one | Last modifier         |
 
-### Reserved Field Names
+The four access log fields require `_log_access`.
+
+### Field Name Conventions
+
+Declare these fields on your model; the ORM does not create them automatically.
 
 | Name          | Type      | Purpose                   |
 | ------------- | --------- | ------------------------- |
-| `name`        | Char      | Default `rec_name`        |
-| `active`      | Boolean   | Toggles global visibility |
-| `state`       | Selection | Lifecycle stages          |
-| `parent_id`   | Many2one  | Tree structure parent     |
-| `parent_path` | Char      | Tree structure path       |
+| `name`        | Char      | Default `_rec_name` |
+| `active`      | Boolean   | Archive flag (`_active_name` also recognizes `x_active`) |
+| `state`       | Selection | Lifecycle convention, no automatic workflow |
+| `parent_id`   | Many2one  | Default `_parent_name` |
+| `parent_path` | Char      | Declare `parent_path = fields.Char(index=True)` with `_parent_store = True` |
 | `company_id`  | Many2one  | Multi-company field       |
 
 ---
 
 ## SQL Constraints
 
-> **Odoo 19 Breaking Change**: `_sql_constraints` is **no longer supported**. Use `models.Constraint` instead.
+Since Odoo 18.1, `_sql_constraints` is unsupported. Use `models.Constraint`. See `odoo/upgrade_code/18.1-00-sql-constraint.py` for conversion.
 
-### models.Constraint (Odoo 19)
+### models.Constraint
 
 SQL constraints are now defined as model attributes using `models.Constraint`:
 
@@ -214,12 +217,12 @@ class MyModel(models.Model):
 
 ### Constraint Naming
 
-If you omit the `_name` in the constraint, Odoo auto-generates a unique name based on model + attribute name.
+The attribute must start with `_`. Odoo derives the SQL identifier from the table and attribute (`_unique_name` → `my_model_unique_name`). `models.Constraint` has no `_name` argument.
 
 ### Migration from `_sql_constraints`
 
 ```python
-# ❌ OLD (Odoo 18 and earlier) — NO LONGER WORKS in Odoo 19
+# Legacy (through Odoo 18.0)
 class MyModel(models.Model):
     _name = 'my.model'
     _sql_constraints = [
@@ -227,7 +230,7 @@ class MyModel(models.Model):
         ('check_qty', 'CHECK(quantity > 0)', 'Quantity must be positive!'),
     ]
 
-# ✅ NEW (Odoo 19)
+# Declarative form (Odoo 18.1+)
 class MyModel(models.Model):
     _name = 'my.model'
 
@@ -267,7 +270,7 @@ class ExtendedModel(models.Model):
 name = fields.Char(index=True)  # Simple btree index
 ```
 
-### Declarative Index (Odoo 19)
+### Declarative Index (Odoo 18.1+)
 
 For composite or custom indexes, use `models.Index`:
 
@@ -318,15 +321,10 @@ def do_operation(self):
 
 ### Record Cache and Prefetching
 
-Odoo maintains a cache and prefetches records/fields following heuristics.
+Iterating a recordset lets Odoo prefetch stored fields in batches and reuse cached values. Query counts depend on the fields, cache and batch size.
 
 ```python
-# Without prefetching: 2000 queries
-for partner in partners:
-    print(partner.name)
-    print(partner.lang)
-
-# With prefetching: 1 query
+partners = self.env['res.partner'].search([])
 for partner in partners:
     print(partner.name)
     print(partner.lang)
@@ -464,7 +462,7 @@ count = self.env['model'].search_count(domain)
 # Search and read
 records = self.env['model'].search_read(domain, ['field1', 'field2'])
 
-# Search fetch (Odoo 19+)
+# Search and populate the cache for selected fields (Odoo 16.2+)
 records = self.env['model'].search_fetch(domain, ['field1', 'field2'])
 
 # Name search
@@ -639,4 +637,4 @@ laptop.size
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/orm.rst`
+- [Odoo 19 ORM](https://www.odoo.com/documentation/19.0/developer/reference/backend/orm.html) · `odoo/orm/models.py`, `odoo/orm/table_objects.py`

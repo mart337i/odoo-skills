@@ -12,49 +12,54 @@ the shape of an existing test in the target Odoo source first.
 - Business rules and access rights: ORM/security test, not a frontend mock.
 - Public or portal behavior: combine browser/HTTP testing with the access matrix.
 
-## Component Test Shape
+## Test Runner And Discovery
+
+- **17:** use QUnit and `web.qunit_suite_tests`. Follow the [17.0 web manifest](https://github.com/odoo/odoo/blob/17.0/addons/web/__manifest__.py) and neighboring tests for helpers.
+- **18+:** use HOOT (`@odoo/hoot`). Register `.test.js` files in `web.assets_unit_tests` and open `/web/tests` while logged in. Filter by test name. In 19, `/web/tests/legacy` is a separate QUnit suite; it is gone in 20.
+
+For `my_module/static/tests/partner_label.test.js`, merge this into `__manifest__.py`:
+
+```python
+'assets': {
+    'web.assets_unit_tests': ['my_module/static/tests/partner_label.test.js'],
+},
+```
+
+## Component Test With An ORM Mock
+
+In 18–19, register `onRpc` before mounting. `mountWithCleanup` starts the test environment and handles teardown. The component calls the ORM service, so both the request and its rendered result are observable.
 
 ```javascript
-QUnit.module("my_module.MyComponent", (hooks) => {
-    let target;
+import { expect, test } from "@odoo/hoot";
+import { Component, onWillStart, xml } from "@odoo/owl";
+import { mountWithCleanup, onRpc } from "@web/../tests/web_test_helpers";
+import { useService } from "@web/core/utils/hooks";
 
-    hooks.beforeEach(() => {
-        target = getFixture();
-    });
-
-    QUnit.test("renders an empty state", async (assert) => {
-        await mount(MyComponent, target, {
-            props: { records: [] },
+class PartnerLabel extends Component {
+    static props = {};
+    static template = xml`<span class="o_partner_label" t-out="this.name"/>`;
+    setup() {
+        const orm = useService("orm");
+        onWillStart(async () => {
+            const [partner] = await orm.read("res.partner", [7], ["name"]);
+            this.name = partner.name;
         });
+    }
+}
 
-        assert.strictEqual(
-            target.querySelector(".o_my_empty_state").textContent.trim(),
-            "No records",
-        );
+test("renders the requested partner name", async () => {
+    onRpc("res.partner", "read", ({ args }) => {
+        expect(args).toEqual([[7], ["name"]]);
+        return [{ id: 7, name: "Ada" }];
     });
+    await mountWithCleanup(PartnerLabel);
+    expect(".o_partner_label").toHaveText("Ada");
 });
 ```
 
-Resolve `getFixture`, `mount`, and assertion helpers from the target version's
-existing tests. Do not assume a helper path from another major version.
+For a native **20** component, omit `static props = {}`, import `usePlugin` from `@odoo/owl` and `ORM` from `@web/core/orm_plugin`, and replace `useService("orm")` with `usePlugin(ORM)`. Keep the same RPC mock and assertions.
 
-## Service And ORM Mocks
-
-Mock at the service boundary, not deep inside the component implementation.
-Assert both the returned UI state and the call arguments:
-
-```javascript
-const orm = {
-    searchRead: async (model, domain, fields) => {
-        assert.strictEqual(model, "my.model");
-        assert.deepEqual(domain, [["active", "=", true]]);
-        return [{ id: 1, name: "Record" }];
-    },
-};
-```
-
-Use the target test environment's service registry/mocking helper to inject the
-mock. If no helper exists, keep the adapter small and restore it in teardown.
+For tests without a mounted component, compare [19.0 environment helpers](https://github.com/odoo/odoo/blob/19.0/addons/web/static/tests/_framework/env_test_helpers.js) (`makeMockEnv`, `getService("orm")`) with [20.0 app helpers](https://github.com/odoo/odoo/blob/20.0/addons/web/static/tests/_framework/app_test_helpers.js) (`makeTestApp`, `getService(ORM)`). String keys in 20 access compatibility services, not plugins by class.
 
 ## State Cases
 

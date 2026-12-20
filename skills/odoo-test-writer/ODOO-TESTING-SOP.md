@@ -7,9 +7,9 @@ Odoo focus: 18.0, with version-specific checks via local source or `odoo-17.0`, 
 
 ## Key Concepts
 
-- `TransactionCase`: standard base class. Each test method runs inside its own savepoint and rolls back after completion.
-- `SingleTransactionCase`: all test methods run in the same transaction. Faster for read-only suites, but state can leak between tests.
-- `HttpCase`: extends `TransactionCase` with browser automation and URL helpers for end-to-end tests.
+- `TransactionCase`: one class transaction. Each method rolls back to a savepoint; the cursor closes without commit at class cleanup. Do not commit or roll back the test cursor yourself.
+- `SingleTransactionCase` (17–19 only): no per-method savepoint. Writes persist across methods until class rollback. Use `TransactionCase` for shared setup in 20.
+- `HttpCase`: extends `TransactionCase`. `url_open` needs no browser. `browser_js` and `start_tour` launch Chrome.
 - `AccountTestInvoicingCommon`: accounting test base with preconfigured company, products, partners, taxes, and journals.
 - Tagged tests: `@tagged` categorizes tests for selective execution.
 - Mocking: replaces external dependencies such as APIs, gateways, OAuth, filesystem, time, or slow services with controlled fakes.
@@ -52,7 +52,7 @@ Important: `your_module/__init__.py` must not import `tests`. Test modules belon
 |---|---|---|
 | `TransactionCase` | Each test in savepoint | Standard model, workflow, compute, validation, and access tests |
 | `AccountTestInvoicingCommon` | TransactionCase-style | Accounting/invoicing tests needing account fixtures |
-| `SingleTransactionCase` | One transaction for all tests | Read-only tests or expensive setup where shared state is safe |
+| `SingleTransactionCase` (17–19) | Rollback only at class end | Legacy read-only suites |
 | `HttpCase` | TransactionCase + browser/HTTP helpers | Website, portal, tours, browser JS, and controller integration |
 
 ## Test Organization
@@ -62,7 +62,8 @@ Important: `your_module/__init__.py` must not import `tests`. Test modules belon
 - Use numbering only when order helps readability; do not rely on order for isolation.
 - Use docstrings for non-obvious scenarios.
 - Follow Arrange, Act, Assert.
-- Create immutable shared fixtures in `setUpClass`.
+- Create reusable fixtures after `super().setUpClass()`. Rollback does not restore mutable Python class attributes.
+- After a tour or another request changes a fixture, invalidate affected fields (e.g. `partner.invalidate_recordset(['city'])`) before asserting the saved value.
 - Create mutable records inside each test method.
 - Prefer helper methods in `common.py` for frequently-created records.
 
@@ -71,8 +72,8 @@ Important: `your_module/__init__.py` must not import `tests`. Test modules belon
 Common tags:
 
 - `standard`: default tag for tests inheriting from Odoo base cases.
-- `at_install`: runs right after module installation; default for many tests.
-- `post_install`: runs after all modules are installed.
+- `at_install`: runs right after module installation; default in 17–19. In 20 use `@tagged('at_install', '-post_install')` for install-only tests.
+- `post_install`: runs after all modules are installed; default in 20.
 - `-at_install`: explicitly excludes the test from install-time execution.
 - `-standard`: removes from default test suite; useful for slow or optional tests.
 
@@ -89,8 +90,10 @@ class TestYourFeature(YourModuleTestCommon):
 Tag selector syntax:
 
 ```text
-[-][tag][/module][:class][.method]
+[+|-][tag][/module][:class][.method]
 ```
+
+In 19–20, `--test-tags /sale` selects standard sale tests; `--test-tags '*/sale'` includes nonstandard ones. Inclusions are alternatives. Exclusions win: `'/sale,-slow'` removes slow tests from standard sale tests. An omitted tag on an exclusion matches any tag. Phase filtering still applies.
 
 ## Common Imports
 
@@ -99,8 +102,8 @@ from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, call, patch
 
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.tests import HttpCase, SingleTransactionCase, TransactionCase, tagged
-from odoo.tests.common import Form
+from odoo.tests import Form, HttpCase, TransactionCase, tagged
+from odoo.tests.common import new_test_user
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 ```
 
@@ -131,21 +134,23 @@ Do not rely on onchange-only logic for persisted business rules. If persisted be
 For security-sensitive changes, include tests with realistic users:
 
 - `with_user(test_user)` for user-specific access.
-- groups assigned via XML refs.
+- `new_test_user(self.env, login='test_reader', groups='base.group_user')` with comma-separated group XML IDs. The helper handles the version-specific user field.
 - company-specific data and record rules.
 - portal/public ownership checks for controllers.
 - `AccessError` for forbidden operations.
 
-Review groups, ACLs, record rules, domains, `sudo()`, and multi-company isolation together.
+Keep only the forbidden operation inside `with self.assertRaises(AccessError):`. In 19–20 Odoo creates a savepoint, clears the cache for the access check and rolls back the failed operation. Include an allowed operation to show the fixture has the intended access.
 
 ## Performance Tests
 
 Use query-count checks for performance-sensitive code when available:
 
 ```python
-with self.assertQueryCount(__limit__=5):
+with self.assertQueryCount(5):
     records.action_compute_batch()
 ```
+
+Use a measured positional limit. Other counter keywords are user logins. Flush and invalidate cached fixture fields before measuring reads. In 20, zero queries also fail a positive limit. See [19.0 test helpers](https://github.com/odoo/odoo/blob/19.0/odoo/tests/common.py) and [20.0 test helpers](https://github.com/odoo/odoo/blob/20.0/odoo/tests/common.py).
 
 Target N+1 risks:
 

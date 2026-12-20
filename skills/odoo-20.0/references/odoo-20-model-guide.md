@@ -21,9 +21,7 @@ Guide for working with Odoo 20 ORM, recordsets, CRUD operations, and domain filt
 
 ### Defining a Model
 
-Use the model naming convention already established by the addon and the
-target Odoo source. Explicitly declaring `_name` remains the clearest choice
-for new models; an extension model normally declares `_inherit` instead.
+Declare `_name` for new models. A string `_inherit` supplies the name for an in-place extension. Otherwise, omitting `_name` triggers a warning and a fallback derived from the class name (`MyModel` → `my.model`).
 
 ```python
 from odoo import models, fields
@@ -59,7 +57,7 @@ class CustomNameModel(models.Model):
 | `_auto`         | Auto-create database table                                                    |
 | `_abstract`     | Abstract model                                                                |
 | `_transient`    | Transient model                                                               |
-| `_parent_store` | Enable parent_path field                                                      |
+| `_parent_store` | Maintain the declared `parent_path` field                                     |
 | `_fold_name`    | Field for kanban fold                                                         |
 
 ### Model Types
@@ -116,7 +114,7 @@ name = fields.Char(default=lambda self: self._default_name())
 | ----------------- | ---------------------------- | --------------------------- |
 | **Basic**         |                              |                             |
 | Boolean           | `fields.Boolean()`           | True/False                  |
-| Char              | `fields.Char()`              | String (limited length)     |
+| Char              | `fields.Char()`              | Single-line string          |
 | Float             | `fields.Float()`             | Floating-point number       |
 | Integer           | `fields.Integer()`           | Integer                     |
 | **Advanced**      |                              |                             |
@@ -167,26 +165,26 @@ nickname = fields.Char(related='partner_id.name', store=True)
 | `write_date`   | datetime | Last update timestamp |
 | `write_uid`    | Many2one | Last modifier         |
 
-### Reserved Field Names
+The four access log fields require `_log_access`.
+
+### Field Name Conventions
+
+Declare these fields on your model; the ORM does not create them automatically.
 
 | Name          | Type      | Purpose                   |
 | ------------- | --------- | ------------------------- |
-| `name`        | Char      | Default `rec_name`        |
-| `active`      | Boolean   | Toggles global visibility |
-| `state`       | Selection | Lifecycle stages          |
-| `parent_id`   | Many2one  | Tree structure parent     |
-| `parent_path` | Char      | Tree structure path       |
+| `name`        | Char      | Default `_rec_name` |
+| `active`      | Boolean   | Archive flag (`_active_name` also recognizes `x_active`) |
+| `state`       | Selection | Lifecycle convention, no automatic workflow |
+| `parent_id`   | Many2one  | Default `_parent_name` |
+| `parent_path` | Char      | Declare `parent_path = fields.Char(index=True)` with `_parent_store = True` |
 | `company_id`  | Many2one  | Multi-company field       |
 
 ---
 
 ## SQL Constraints
 
-Odoo 20 documents declarative `models.Constraint`, `models.Index`, and
-`models.UniqueIndex` attributes for model constraints and indexes. Prefer these
-APIs for new Odoo 20 code. When migrating an existing addon, verify legacy
-declarations and upgrade behavior against the local Odoo source before changing
-persisted constraints.
+Since Odoo 18.1, `_sql_constraints` is unsupported. Use `models.Constraint` for constraints and `models.Index` or `models.UniqueIndex` for indexes. See `odoo/upgrade_code/18.1-00-sql-constraint.py` for conversion.
 
 ### models.Constraint (Odoo 20)
 
@@ -224,12 +222,12 @@ class MyModel(models.Model):
 
 ### Constraint Naming
 
-If you omit the `_name` in the constraint, Odoo auto-generates a unique name based on model + attribute name.
+The attribute must start with `_`. Odoo derives the SQL identifier from the table and attribute (`_unique_name` → `my_model_unique_name`). `models.Constraint` has no `_name` argument.
 
 ### Migrating legacy constraint declarations
 
 ```python
-# Legacy declaration. Check the target source and migration policy before changing it.
+# Legacy (through Odoo 18.0)
 class MyModel(models.Model):
     _name = 'my.model'
     _sql_constraints = [
@@ -279,7 +277,7 @@ class ExtendedModel(models.Model):
 name = fields.Char(index=True)  # Simple btree index
 ```
 
-### Declarative Index (Odoo 20)
+### Declarative Index (Odoo 18.1+)
 
 For composite or custom indexes, use `models.Index`:
 
@@ -330,15 +328,10 @@ def do_operation(self):
 
 ### Record Cache and Prefetching
 
-Odoo maintains a cache and prefetches records/fields following heuristics.
+Iterating a recordset lets Odoo prefetch stored fields in batches and reuse cached values. Query counts depend on the fields, cache and batch size.
 
 ```python
-# Without prefetching: 2000 queries
-for partner in partners:
-    print(partner.name)
-    print(partner.lang)
-
-# With prefetching: 1 query
+partners = self.env['res.partner'].search([])
 for partner in partners:
     print(partner.name)
     print(partner.lang)
@@ -478,7 +471,7 @@ count = self.env['model'].search_count(domain)
 # Search and read
 records = self.env['model'].search_read(domain, ['field1', 'field2'])
 
-# Search fetch (Odoo 20+)
+# Search and populate the cache for selected fields (Odoo 16.2+)
 records = self.env['model'].search_fetch(domain, ['field1', 'field2'])
 
 # Name search
@@ -499,7 +492,7 @@ results = self.env['sale.order'].read_group(
 )
 ```
 
-The Odoo 20 backend API returns tuple-style grouped results. Do not migrate old code by keeping `read_group(domain, fields, groupby, lazy=True)`. Use `formatted_read_group` when the caller needs web/list-view-style formatted dictionaries.
+Here `read_group()` returns `(partner_id, total)` tuples with IDs; `_read_group()` returns partner recordsets instead of IDs. The old `read_group(domain, fields, groupby, lazy=True)` signature is gone. Use `formatted_read_group()` for web-style dictionaries.
 
 ---
 
@@ -669,4 +662,4 @@ laptop.size
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/orm.rst`
+- [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html) · `odoo/orm/models.py`, `odoo/orm/table_objects.py`

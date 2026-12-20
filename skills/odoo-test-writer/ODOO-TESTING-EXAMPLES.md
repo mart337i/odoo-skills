@@ -8,6 +8,7 @@ These examples are templates. Adapt model names, XML IDs, users, fields, and fix
 from unittest.mock import MagicMock
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
+from odoo.tests.common import new_test_user
 
 
 class YourModuleTestCommon(AccountTestInvoicingCommon):
@@ -20,12 +21,10 @@ class YourModuleTestCommon(AccountTestInvoicingCommon):
             "email": "test@example.com",
         })
 
-        cls.approver = cls.env["res.users"].create({
-            "name": "Test Approver",
-            "login": "test_approver",
-            "email": "approver@example.com",
-            "groups_id": [(6, 0, [cls.env.ref("base.group_user").id])],
-        })
+        cls.approver = new_test_user(
+            cls.env, login="test_approver", groups="base.group_user",
+            name="Test Approver", email="approver@example.com",
+        )
 
         cls.env["ir.config_parameter"].sudo().set_param(
             "your_module.api_token",
@@ -119,13 +118,18 @@ from odoo.exceptions import AccessError
 
 
 def test_user_cannot_delete_approved_records(self):
+    draft = self.env["your.model"].create({"name": "Control", "state": "draft"})
+    self.assertTrue(draft.with_user(self.approver).unlink())
+
     record = self.env["your.model"].create({
         "name": "Test",
         "state": "approved",
     })
 
+    approved = record.with_user(self.approver)
+    self.assertEqual(approved.read(["state"])[0]["state"], "approved")
     with self.assertRaises(AccessError):
-        record.with_user(self.approver).unlink()
+        approved.unlink()
 ```
 
 ## Mocked API Success And Failure
@@ -152,7 +156,7 @@ class TestYourAPIIntegration(YourModuleTestCommon):
         invoice.action_send_to_external_system()
 
         self.assertEqual(invoice.external_status, "sent")
-        self.assertTrue(invoice.external_id)
+        self.assertEqual(invoice.external_id, "test_id_123")
         mock_post.assert_called_once()
 
     @patch("requests.post")
@@ -198,7 +202,7 @@ def test_api_with_dynamic_response(self, mock_post):
 ## Form Helper With One2many
 
 ```python
-from odoo.tests.common import Form
+from odoo.tests import Form
 
 
 def test_adding_order_lines_with_form(self):
@@ -225,21 +229,19 @@ def test_adding_order_lines_with_form(self):
 
 ## Query Count Test
 
+Flush pending computations such as `complete_name` before invalidating `name`. Otherwise the query counter's initial flush can cache the field before measurement. Calibrate the limit for your addon; Odoo 20 fails a positive limit if no queries run.
+
 ```python
 def test_avoid_n_plus_one_queries(self):
-    invoices = self.env["account.move"].create([{
-        "move_type": "out_invoice",
-        "partner_id": self.partner_a.id,
-        "invoice_line_ids": [(0, 0, {
-            "product_id": self.product_a.id,
-            "price_unit": 100,
-        })],
-    } for _index in range(10)])
+    names = [f"Partner {i}" for i in range(10)]
+    partners = self.env["res.partner"].create([{"name": name} for name in names])
+    self.env.flush_all()
+    partners.invalidate_recordset(["name"])
 
-    with self.assertQueryCount(__limit__=5):
-        total = sum(invoices.mapped("amount_total"))
+    with self.assertQueryCount(5):
+        actual = [partner.name for partner in partners]
 
-    self.assertTrue(total)
+    self.assertEqual(actual, names)
 ```
 
 ## HttpCase Smoke Test
@@ -251,22 +253,22 @@ from odoo.tests import HttpCase, tagged
 @tagged("post_install", "-at_install")
 class TestWebsiteFlow(HttpCase):
     def test_01_url_open(self):
-        response = self.url_open("/web/login")
+        self.authenticate(None, None)  # Bind the anonymous session to the test database.
+        response = self.url_open("/web/login", allow_redirects=False)
         self.assertEqual(response.status_code, 200)
-
-        self.authenticate("admin", "admin")
-        response = self.url_open("/web")
-        self.assertEqual(response.status_code, 200)
+        self.assertIn('name="login"', response.text)
 ```
 
-## SingleTransactionCase For Read-Only Checks
+## Expensive Shared Fixtures
+
+Use `setUpClass` with `TransactionCase` across versions. `SingleTransactionCase` lacks per-method isolation in 17–19 and is absent in 20.
 
 ```python
-from odoo.tests import SingleTransactionCase, tagged
+from odoo.tests import TransactionCase, tagged
 
 
 @tagged("post_install", "-at_install")
-class TestReadOnlyOperations(SingleTransactionCase):
+class TestReadOnlyOperations(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -275,5 +277,5 @@ class TestReadOnlyOperations(SingleTransactionCase):
         ])
 
     def test_01_count_records(self):
-        self.assertEqual(len(self.large_dataset), 1000)
+        self.assertEqual(self.large_dataset.search_count([("id", "in", self.large_dataset.ids)]), 1000)
 ```

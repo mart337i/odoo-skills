@@ -10,7 +10,7 @@ repository-level OCA migration workflow.
 - [Migration Scripts](#migration-scripts)
 - [Module Hooks](#module-hooks)
 - [Common Migrations](#common-migrations)
-- [Testing](#testing)
+- [Testing](#testing-migrations)
 
 ---
 
@@ -34,16 +34,18 @@ repository-level OCA migration workflow.
 
 ## Key Changes
 
-### Odoo 20 Patterns To Verify
+### Earlier Changes to Check
 
-| Area | Pattern to verify in the target source |
-|------|------------------------------------------|
-| Views | Use the target version's supported list and conditional-attribute syntax |
-| Delete validation | Prefer the target version's documented `@api.ondelete` pattern where applicable |
-| Aggregation | Use the target version's documented field aggregation parameter |
-| SQL queries | Prefer ORM utilities; use `odoo.tools.SQL` and correct flush/invalidation when SQL is necessary |
-| Domains | Use `odoo.fields.Domain` when composing user- or code-provided domains |
-| Constraints and indexes | Review `models.Constraint`, `models.Index`, and `models.UniqueIndex` declarations |
+| Since | Change |
+|-------|--------|
+| 12.0 | `@api.model_create_multi` passes a list of dicts to `create` overrides. Callers can still pass a single dict. |
+| 15.0 | Use `@api.ondelete(at_uninstall=False)` for business checks that block deletion. |
+| 17.0 | XML view `attrs` and `states` were removed. Use direct expressions. For necessary raw SQL, use `odoo.tools.SQL` with correct flushing and cache invalidation. |
+| 18.0 | Replace `<tree>` with `<list>` and `group_operator=` with `aggregator=`. Preserve existing XML IDs. |
+| 19.0 | Review `models.Constraint`, `models.Index` and `models.UniqueIndex` declarations. |
+| 19.0 | Create or reuse a `res.groups.privilege` with the old `category_id`. Point `res.groups.privilege_id` to the privilege XML ID, not the category. |
+| 19.0 | Rename `groups_id` to `group_ids` on views, menus, actions and reports. On users, write direct assignments to `group_ids`; check effective membership with `has_group()` or `all_group_ids`. |
+| 19.0 | Rename `Product Unit of Measure` to `Product Unit` in `digits=`, `precision_get()` and QWeb `t-options` (`decimal_precision`). An unknown name silently falls back to 2 decimals. |
 
 ### Odoo 20 Release-Note Watchlist
 
@@ -52,20 +54,20 @@ These are development-relevant release-note items to check during 20.0 work. Ver
 | Area | Migration impact |
 | ---- | ---------------- |
 | Runtime | Use Python 3.12+ and PostgreSQL 16+ in dev containers, CI, test databases, and deployments. |
-| Security | Access rows are `ir.access` records with `operation` and `domain`; older `ir.model.access`/`perm_*` and `ir.rule` examples are stale for new 20.0 guidance. |
+| Security | Merge `ir.model.access.csv` and `ir.rule` XML into `ir.access` rows in `security/ir.access.csv`. Update the manifest and verify permissions by group, operation and domain. |
 | Access APIs | Replace old access checks with `check_access`, `has_access`, `_filtered_access`, `_access_domain`, `has_field_access`, and `check_field_access`. |
-| Groups | `res.groups.category_id` moved to `res.groups.privilege_id`; the category lives on `res.groups.privilege`. |
-| Technical group fields | Use `group_ids` on views, menus, actions, reports, users, and related technical records where the target source expects it. |
 | ORM grouping | `read_group` uses the final backend signature and tuple-style results; use `formatted_read_group` for old web-style dictionaries. |
-| Domains | Imports from `odoo.osv.expression` are removed; migrate to `odoo.fields.Domain` or `odoo.orm.domains.Domain`. |
-| Reports | PDF rendering is engine-based; use engine-specific report types and `_run_pdf_engine*` overrides. |
+| Domains | `odoo.osv.expression`, deprecated in 19, is gone. Use `from odoo.fields import Domain`. |
+| Reports | Remove `report_file` from report actions. Keep `report_name` and `qweb-pdf`. Review custom `_run_wkhtmltopdf` overrides against the new `_run_pdf_engine*` methods. |
 | Tests | Untagged tests default to `standard, post_install`; `SingleTransactionCase` is removed. |
+| `BaseCommon` | `_test_user_groups` defaults to `('base.group_user',)`. Specify the group XML IDs each test class needs. Use `None` only to retain the setup user intentionally, never to bypass access tests. |
 | XML/data | Use `type="bytes" file="..."`, remove legacy manifest keys, and review XML function calls for unsafe names. |
 | OWL/frontend | OWL 3 uses `useProps`, plugin/resource APIs, Hoot tests, and website `Interaction` classes instead of old public widgets. |
 | Mail tracking | Stored tracking values were removed from the default tracking framework; tracking messages are generated on the fly. Audit code that queries `mail.tracking.value`. |
 | Outgoing mail | `mail.mail` keeps source content in `body_html`; `body_content` is computed from it. |
 | Many2one fields | Backend synchronization and large-list behavior changed; test custom widgets/domains after onchange/save. |
-| Icons | Font Awesome was replaced by Material Symbols in the web client; inspect target templates before copying `fa-*` classes. |
+| Icons | Convert web client `fa-*` icons to [Material Symbols](https://www.odoo.com/documentation/20.0/developer/reference/user_interface/icons.html#migration-from-font-awesome). |
+| Badges | Replace `selection_badge` with `badges_selection` on `selection` fields and `badges_many2one` on `many2one` fields. |
 | Push notifications | Firebase is no longer the default push path; use Odoo internal push tooling where applicable. |
 | Offline mode | Standard web flows can create, edit, archive, unarchive, delete, and repeat previous searches offline; custom web code should account for retry/conflict behavior. |
 | Translations | Translation mode, multilingual import/export, and a text/HTML translation wizard affect data-import and report-review workflows. |
@@ -119,7 +121,7 @@ def migrate(cr, version):
 
 ### Tree to List View
 
-**Older versions**:
+**Odoo 17 and earlier**:
 
 ```xml
 <tree string="Records">
@@ -127,23 +129,23 @@ def migrate(cr, version):
 </tree>
 ```
 
-**Versions supporting list views**:
+**Odoo 18+**:
 
 ```xml
-<list string="Records">
+<list>
     <field name="name"/>
 </list>
 ```
 
-### attrs to Direct Attributes
+### XML attrs and states to Direct Attributes
 
-**Older versions**:
+**Odoo 16 and earlier**:
 
 ```xml
 <field name="state" attrs="{'invisible': [('state', '!=', 'draft')]}"/>
 ```
 
-**Versions supporting direct attributes**:
+**Odoo 17+**:
 
 ```xml
 <field name="state" invisible="state != 'draft'"/>
@@ -151,7 +153,7 @@ def migrate(cr, version):
 
 ### Delete Validation
 
-**Older versions**:
+**Odoo 14 and earlier**:
 
 ```python
 def unlink(self):
@@ -161,7 +163,7 @@ def unlink(self):
     return super().unlink()
 ```
 
-**Versions supporting `@api.ondelete`**:
+**Odoo 15+**:
 
 ```python
 @api.ondelete(at_uninstall=False)
@@ -172,13 +174,13 @@ def _unlink_if_not_draft(self):
 
 ### Field Aggregation
 
-**Older versions**:
+**Odoo 17 and earlier**:
 
 ```python
 amount_total = fields.Monetary(group_operator="sum")
 ```
 
-**Versions supporting `aggregator=`**:
+**Odoo 18+**:
 
 ```python
 amount_total = fields.Monetary(aggregator="sum")
@@ -212,19 +214,25 @@ def post_init_hook(env):
 
 ```python
 def uninstall_hook(env):
-    """Called after module uninstallation"""
+    """Called before module data is removed"""
     # Clean up custom tables, files, etc.
     pass
 ```
 
 ### Register Hooks in Manifest
 
+Define the hooks in the addon's `__init__.py` or export them there from `hooks.py`.
+The loader looks up each bare name on the addon package.
+
 ```python
+# __init__.py
+from .hooks import pre_init_hook, post_init_hook, uninstall_hook
+
+# __manifest__.py
 {
-    ...
-    'pre_init_hook': 'my_module.pre_init_hook',
-    'post_init_hook': 'my_module.post_init_hook',
-    'uninstall_hook': 'my_module.uninstall_hook',
+    'pre_init_hook': 'pre_init_hook',
+    'post_init_hook': 'post_init_hook',
+    'uninstall_hook': 'uninstall_hook',
 }
 ```
 
@@ -291,7 +299,7 @@ web.qunit_suite_tests
 - Use `base.group_everyone` for all-user grants; keep empty `group_id/id` only for global restrictions.
 - Replace old access checks with `check_access`, `has_access`, `_filtered_access`, and `_access_domain`.
 - Replace old `read_group` signatures with Odoo 20 aggregate/groupby signatures or `formatted_read_group`.
-- Replace `odoo.osv.expression` helpers with `fields.Domain` or `orm.domains.Domain`.
+- Replace `odoo.osv.expression` helpers with `odoo.fields.Domain`.
 - Replace `t-esc` and `t-raw` with `t-out` and explicit safe markup where needed.
 - Move legacy manifest data keys into `data` or `demo`.
 - Replace `group_operator` with `aggregator`.
@@ -328,5 +336,5 @@ class TestMigration(TransactionCase):
 
 ## References
 
-- Odoo 19 changelog
-- Odoo 20 official documentation and source
+- [Odoo 20 ORM changelog](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm/changelog.html) and [OCA 20.0 guide](https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-20.0)
+- Odoo 20 source: [decorators](https://github.com/odoo/odoo/blob/20.0/odoo/orm/decorators.py), [hook lookup](https://github.com/odoo/odoo/blob/20.0/odoo/modules/loading.py), [access](https://github.com/odoo/odoo/blob/20.0/odoo/addons/base/models/ir_access.py), [BaseCommon](https://github.com/odoo/odoo/blob/20.0/odoo/addons/base/tests/common.py)

@@ -41,7 +41,7 @@ is_company = fields.Boolean("Is Company")
 
 ### Char
 
-String with limited length.
+Single-line string. `size` optionally limits the length (`odoo/orm/fields_textual.py`).
 
 ```python
 name = fields.Char(string="Name", required=True)
@@ -128,18 +128,14 @@ state = fields.Selection([
     ('done', 'Done'),
 ], string="State", default='draft')
 
-# Or using model reference
-type = fields.Selection([
-    ('a', 'A'),
-    ('b', 'B'),
-], string="Type")
+# Dynamic choices via a method name (a callable also works)
+kind = fields.Selection(selection='_selection_kind')
+
+def _selection_kind(self):
+    return [('a', self.env._('Type A')), ('b', self.env._('Type B'))]
 ```
 
-**Dynamic selection** (from another model):
-
-```python
-type_id = fields.Many2one('my.type', string="Type")
-```
+Use `type_id = fields.Many2one('my.type')` instead when the choice identifies a record.
 
 ### Text
 
@@ -253,11 +249,10 @@ user_id = fields.Many2one('res.users', 'User', default=lambda self: self.env.use
 ```python
 partner_id = fields.Many2one(
     'res.partner',
-    string="Customer",
+    string="Partner",
     required=True,
     ondelete='cascade',
-    domain=[('customer_rank', '>', 0)],
-    default=lambda self: self.env.partner,
+    default=lambda self: self.env.user.partner_id,
 )
 ```
 
@@ -472,7 +467,7 @@ partner_name = fields.Char(
 | `help` | Tooltip text |
 | `groups` | Comma-separated group IDs |
 | `copy` | Copy on duplicate; may be a boolean or callable |
-| `tracking` | Track changes in chatter when the model inherits `mail.thread` |
+| `tracking` | For chatter, depend on `mail` and inherit `mail.thread`, which includes `mail.track.mixin` |
 
 ### Examples
 
@@ -494,22 +489,21 @@ Odoo 20 allows callable copy behavior, for example `copy=lambda record: record._
 
 ---
 
-## Reserved Field Names
+## Automatic Fields and Naming Conventions
+
+The ORM supplies `id` and `display_name`, plus the access log fields when `_log_access` is enabled. Declare the following fields yourself:
 
 | Name | Purpose |
 |------|---------|
-| `id` | Record identifier |
-| `display_name` | Display name |
-| `create_date`, `create_uid`, `write_date`, `write_uid` | Access log fields |
-| `name` | Default `rec_name` |
-| `active` | Global visibility toggle |
-| `state` | Lifecycle stages |
-| `parent_id` | Tree structure parent |
-| `parent_path` | Tree structure path |
+| `name` | Default `_rec_name` for display labels |
+| `active` | Archive flag (`_active_name` also recognizes `x_active`) |
+| `state` | Conventional lifecycle field |
+| `parent_id` | Default `_parent_name` for hierarchies |
+| `parent_path` | Declare `parent_path = fields.Char(index=True)` with `_parent_store = True`; the ORM maintains the path |
 | `company_id` | Multi-company field |
 
 ---
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/orm.rst`
+- [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html) · `odoo/orm/fields.py`, `odoo/orm/fields_selection.py`

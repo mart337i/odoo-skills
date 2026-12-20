@@ -165,9 +165,13 @@ class MyModel(models.Model):
 
 ### Required Fields
 
+Declare `name`, `author` and `license`. The loader warns and supplies defaults for missing `author` or `license`.
+
 ```python
 {
     'name': 'My Module',      # Required
+    'author': 'Author Name',
+    'license': 'LGPL-3',
     'version': '1.0',          # Optional
     'depends': ['base'],       # Optional but recommended
 }
@@ -256,11 +260,11 @@ class NewModel(models.Model):
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
     <!-- List View -->
-    <record id="view_my_model_tree" model="ir.ui.view">
-        <field name="name">my.model.tree</field>
+    <record id="my_model_view_list" model="ir.ui.view">
+        <field name="name">my.model.list</field>
         <field name="model">my.model</field>
         <field name="arch" type="xml">
-            <list string="My Models">
+            <list>
                 <field name="name"/>
                 <field name="code"/>
                 <field name="active"/>
@@ -269,11 +273,11 @@ class NewModel(models.Model):
     </record>
 
     <!-- Form View -->
-    <record id="view_my_model_form" model="ir.ui.view">
+    <record id="my_model_view_form" model="ir.ui.view">
         <field name="name">my.model.form</field>
         <field name="model">my.model</field>
         <field name="arch" type="xml">
-            <form string="My Model">
+            <form>
                 <sheet>
                     <group>
                         <group>
@@ -295,11 +299,11 @@ class NewModel(models.Model):
     </record>
 
     <!-- Search View -->
-    <record id="view_my_model_search" model="ir.ui.view">
+    <record id="my_model_view_search" model="ir.ui.view">
         <field name="name">my.model.search</field>
         <field name="model">my.model</field>
         <field name="arch" type="xml">
-            <search string="Search My Models">
+            <search>
                 <field name="name"/>
                 <field name="code"/>
                 <filter string="Active" name="active" domain="[('active','=',True)]"/>
@@ -459,11 +463,11 @@ class MyWizard(models.TransientModel):
 ### Wizard View
 
 ```xml
-<record id="view_my_wizard_form" model="ir.ui.view">
+<record id="my_wizard_view_form" model="ir.ui.view">
     <field name="name">my.wizard.form</field>
     <field name="model">my.wizard</field>
     <field name="arch" type="xml">
-        <form string="My Wizard">
+        <form>
             <group>
                 <field name="date"/>
                 <field name="note"/>
@@ -499,10 +503,12 @@ def action_open_wizard(self):
 
 ### State Field
 
+For `tracking=True`, depend on `mail` and inherit `mail.thread`. Otherwise omit `tracking`.
+
 ```python
 state = fields.Selection([
     ('draft', 'Draft'),
-    'confirmed', 'Confirmed'),
+    ('confirmed', 'Confirmed'),
     ('done', 'Done'),
 ], string='State', default='draft', tracking=True)
 ```
@@ -510,25 +516,25 @@ state = fields.Selection([
 ### Create Default from Context
 
 ```python
-def default_get(self, fields_list):
-    defaults = super().default_get(fields_list)
-    if 'field' in fields_list:
-        defaults['field'] = self.env.context.get('default_field', 'default')
+@api.model
+def default_get(self, fields):
+    defaults = super().default_get(fields)  # Includes context defaults such as default_code
+    if 'code' in fields:
+        defaults.setdefault('code', 'NEW')
     return defaults
 ```
 
 ### Name Search
 
 ```python
-def name_search(self, name='', args=None, operator='ilike', limit=100):
-    args = args or []
-    if name:
-        args = [('name', operator, name)] + args
-    return super().name_search(name, args, operator, limit)
+# Model attribute: match either field without overriding name_search()
+_rec_names_search = ['name', 'code']
 ```
+
+`name_search(name='', domain=None, operator='ilike', limit=100)` already combines the display-name search with `domain`. Pass only additional restrictions in `domain`.
 
 ---
 
 ## References
 
-- Based on Odoo 20 best practices
+- [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html) · `odoo/orm/models.py`

@@ -31,6 +31,8 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 | Activity | `<activity>` | Activity view                  |
 | QWeb     | `<template>` | HTML/PDF template              |
 
+Use the window action's `name` for the navigation title. Omit root `string` on list, form and search views for this purpose. The list schema marks it deprecated; graph and pivot parsers read it as a title.
+
 ---
 
 ## List Views
@@ -38,11 +40,11 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### Basic List View
 
 ```xml
-<record id="view_my_model_tree" model="ir.ui.view">
-    <field name="name">my.model.tree</field>
+<record id="my_model_view_list" model="ir.ui.view">
+    <field name="name">my.model.list</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
-        <list string="My Models">
+        <list>
             <field name="name"/>
             <field name="code"/>
             <field name="date"/>
@@ -54,7 +56,7 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### List View Options
 
 ```xml
-<list string="My Models" editable="bottom" multi_edit="1" limit="80">
+<list editable="bottom" multi_edit="1" limit="80">
     <field name="name"/>
     <field name="code"/>
 </list>
@@ -70,7 +72,7 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### Decoration
 
 ```xml
-<list string="My Models">
+<list>
     <field name="state" decoration-success="state == 'done'"
                        decoration-warning="state == 'pending'"
                        decoration-danger="state == 'cancelled'"/>
@@ -91,7 +93,7 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### Optional Fields
 
 ```xml
-<list string="My Models">
+<list>
     <field name="name"/>
     <field name="description" optional="show"/>
     <field name="notes" optional="hide"/>
@@ -105,11 +107,11 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### Basic Form View
 
 ```xml
-<record id="view_my_model_form" model="ir.ui.view">
+<record id="my_model_view_form" model="ir.ui.view">
     <field name="name">my.model.form</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
-        <form string="My Model">
+        <form>
             <sheet>
                 <group>
                     <group>
@@ -138,7 +140,7 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 ### Form Attributes
 
 ```xml
-<form string="My Model" create="false" edit="false" delete="false">
+<form create="false" edit="false" delete="false">
     ...
 </form>
 ```
@@ -151,20 +153,10 @@ Guide for creating views in Odoo 19: list, form, search, kanban, calendar, graph
 
 ### Chatter
 
-```xml
-<form string="My Model">
-    <chatter>
-    <sheet>
-        <!-- Form content -->
-    </sheet>
-    </chatter>
-</form>
-```
-
-Or use shortcut:
+For a model that inherits `mail.thread`, place `<chatter/>` after `<sheet>` as a sibling.
 
 ```xml
-<form string="My Model">
+<form>
     <sheet>
         <!-- Form content -->
     </sheet>
@@ -174,11 +166,13 @@ Or use shortcut:
 
 ### Statusbar
 
+Use `invisible` expressions instead of the removed `states` attribute. Include `state` in the view.
+
 ```xml
-<form string="My Model">
+<form>
     <header>
-        <button name="action_confirm" string="Confirm" type="object" states="draft"/>
-        <button name="action_done" string="Done" type="object" states="confirmed"/>
+        <button name="action_confirm" string="Confirm" type="object" invisible="state != 'draft'"/>
+        <button name="action_done" string="Done" type="object" invisible="state != 'confirmed'"/>
         <field name="state" widget="statusbar"/>
     </header>
     <sheet>
@@ -194,16 +188,16 @@ Or use shortcut:
 ### Basic Search View
 
 ```xml
-<record id="view_my_model_search" model="ir.ui.view">
+<record id="my_model_view_search" model="ir.ui.view">
     <field name="name">my.model.search</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
-        <search string="Search My Models">
+        <search>
             <field name="name"/>
             <field name="code"/>
             <filter string="Active" name="active" domain="[('active','=',True)]"/>
             <separator/>
-            <group expand="0" string="Group By">
+            <group name="group_by">
                 <filter string="State" name="state" context="{'group_by': 'state'}"/>
             </group>
         </search>
@@ -213,8 +207,10 @@ Or use shortcut:
 
 ### Custom Filters
 
+Give each filter a `name`. Search groups allow `name`, but not `expand` or `string`.
+
 ```xml
-<search string="Search My Models">
+<search>
     <field name="name"/>
     <field name="partner_id"/>
 
@@ -222,13 +218,13 @@ Or use shortcut:
     <filter string="Active" name="active" domain="[('active','=',True)]"/>
 
     <!-- Advanced filter -->
-    <filter string="My Partners" domain="[('partner_id.user_id', '=', uid)]"/>
+    <filter name="my_partners" string="My Partners" domain="[('partner_id.user_id', '=', uid)]"/>
 
     <!-- Separator -->
     <separator/>
 
     <!-- Group by -->
-    <group expand="0" string="Group By">
+    <group name="group_by">
         <filter string="State" name="state" context="{'group_by': 'state'}"/>
         <filter string="Partner" name="partner_id" context="{'group_by': 'partner_id'}"/>
     </group>
@@ -242,11 +238,11 @@ Or use shortcut:
 ### Basic Kanban View
 
 ```xml
-<record id="view_my_model_kanban" model="ir.ui.view">
+<record id="my_model_view_kanban" model="ir.ui.view">
     <field name="name">my.model.kanban</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
-        <kanban string="My Models" default_group_by="state">
+        <kanban default_group_by="state">
             <field name="name"/>
             <field name="state"/>
             <templates>
@@ -266,10 +262,12 @@ Or use shortcut:
 
 ### Kanban with Colors
 
+`highlight_color` names an integer field, e.g. `color = fields.Integer()`, not a selection such as priority.
+
 ```xml
-<kanban default_group_by="state" color="priority">
+<kanban default_group_by="state" highlight_color="color">
     <field name="name"/>
-    <field name="priority"/>
+    <field name="color"/>
     <field name="state"/>
     <templates>
         <t t-name="card">
@@ -290,11 +288,11 @@ Or use shortcut:
 ### Calendar View
 
 ```xml
-<record id="view_my_model_calendar" model="ir.ui.view">
+<record id="my_model_view_calendar" model="ir.ui.view">
     <field name="name">my.model.calendar</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
-        <calendar string="My Calendar" date_start="date_start" date_end="date_end">
+        <calendar date_start="date_start" date_stop="date_end">
             <field name="name"/>
             <field name="user_id"/>
         </calendar>
@@ -305,10 +303,10 @@ Or use shortcut:
 | Attribute    | Description                              |
 | ------------ | ---------------------------------------- |
 | `date_start` | Start date field                         |
-| `date_end`   | End date field                           |
-| `date_delay` | Duration field (alternative to date_end) |
+| `date_stop`  | End field (`date_end` in this example)   |
+| `date_delay` | Duration in hours instead of `date_stop` |
 | `color`      | Field for color                          |
-| `mode`       | Default view (month, week, day)          |
+| `mode`       | Default view (year, month, week, day)    |
 
 ---
 
@@ -317,13 +315,13 @@ Or use shortcut:
 ### Graph View
 
 ```xml
-<record id="view_my_model_graph" model="ir.ui.view">
+<record id="my_model_view_graph" model="ir.ui.view">
     <field name="name">my.model.graph</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
         <graph string="Sales Analysis" type="bar">
-            <field name="date" interval="month" type="row"/>
-            <field name="product_id" type="col"/>
+            <field name="date" interval="month"/>
+            <field name="product_id"/>
             <field name="price_total" type="measure"/>
         </graph>
     </field>
@@ -342,7 +340,7 @@ Or use shortcut:
 ### Pivot View
 
 ```xml
-<record id="view_my_model_pivot" model="ir.ui.view">
+<record id="my_model_view_pivot" model="ir.ui.view">
     <field name="name">my.model.pivot</field>
     <field name="model">my.model</field>
     <field name="arch" type="xml">
@@ -362,10 +360,10 @@ Or use shortcut:
 ### Extend View
 
 ```xml
-<record id="view_my_model_form_inherit" model="ir.ui.view">
+<record id="my_model_view_form_inherit" model="ir.ui.view">
     <field name="name">my.model.form.inherit</field>
     <field name="model">my.model</field>
-    <field name="inherit_id" ref="view_my_model_form"/>
+    <field name="inherit_id" ref="my_model_view_form"/>
     <field name="arch" type="xml">
         <xpath expr="//field[@name='name']" position="after">
             <field name="new_field"/>
@@ -451,4 +449,5 @@ Or use shortcut:
 
 ## References
 
-- Odoo 19 official documentation
+- [Odoo 19 view architectures](https://www.odoo.com/documentation/19.0/developer/reference/user_interface/view_architectures.html)
+- View schemas: `odoo/addons/base/rng/`; client parsers: `addons/web/static/src/views/`

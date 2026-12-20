@@ -1,6 +1,6 @@
 # Odoo 19 OWL Guide
 
-Guide for building OWL (Owl Web Library) components in Odoo 19.
+Odoo 19 bundles **OWL 2**. Check `addons/web/static/lib/owl/owl.js` for the installed exports. Use `useState`/`reactive`, static props and the component environment here; OWL 3 signals, `computed` and plugins are not available.
 
 ## Table of Contents
 
@@ -35,26 +35,34 @@ OWL is a JavaScript framework for building web UI components in Odoo.
 ### Basic Component
 
 ```javascript
-import { Component } from "@odoo/owl";
+import { Component, useState } from "@odoo/owl";
+import { _t } from "@web/core/l10n/translation";
+import { standardWidgetProps } from "@web/views/widgets/standard_widget_props";
 
 export class MyComponent extends Component {
   static template = "my_module.MyComponent";
   static props = {
+    ...standardWidgetProps,
     value: { type: String, optional: true },
   };
 
   setup() {
-    // Component setup
+    this.state = useState({ message: _t("Welcome") });
   }
 }
 ```
 
-### Register Component
+### Register a View Widget
+
+In the same module, register a descriptor. The view passes `record` and `readonly` and calls the descriptor's `extractProps` with the parsed widget info.
 
 ```javascript
 import { registry } from "@web/core/registry";
 
-registry.category("actions").add("my_component", MyComponent);
+registry.category("view_widgets").add("my_component", {
+  component: MyComponent,
+  extractProps: ({ options }) => ({ value: options.value }),
+});
 ```
 
 ### Use in View
@@ -69,7 +77,12 @@ registry.category("actions").add("my_component", MyComponent);
 
 ### Setup Hook
 
-Called when component is created:
+Call `useService()` in `setup()`. It needs `component.env`, but `useComponent()` cannot return the instance until construction finishes. `useState()` also works in class fields.
+
+```javascript
+import { onMounted, onWillDestroy, onWillStart, onWillUnmount, useEffect, useRef, useState } from "@odoo/owl";
+import { useService } from "@web/core/utils/hooks";
+```
 
 ```javascript
 setup() {
@@ -77,7 +90,6 @@ setup() {
     this.state = useState({ count: 0 });
 
     // Call services
-    this.rpc = useService("rpc");
     this.orm = useService("orm");
     this.action = useService("action");
 }
@@ -90,31 +102,23 @@ setup() {
 | `setup()`         | Component creation    |
 | `onWillStart()`   | Before render (async) |
 | `onMounted()`     | After render          |
-| `onWillUnmount()` | Before destroy        |
+| `onWillUnmount()` | Before DOM removal    |
+| `onWillDestroy()` | Even if never mounted |
 | `onWillPatch()`   | Before update         |
 | `onPatched()`     | After update          |
 
-### Example
+### Refs and Effects
+
+Pair `useRef("input")` with `<input t-ref="input"/>`. Rendering tracks reads of reactive state. For `useEffect(effect, computeDependencies)`, explicitly return the dependency array; the effect may return a cleanup function.
 
 ```javascript
 setup() {
-    onWillStart(this.onWillStart);
-    onMounted(this.onMounted);
-    onWillUnmount(this.onWillUnmount);
-}
-
-async onWillStart() {
-    // Load data before render
-}
-
-onMounted() {
-    // After render
-}
-
-onWillUnmount() {
-    // Cleanup
+    this.input = useRef("input");
+    onMounted(() => this.input.el?.focus());
 }
 ```
+
+Use `onWillDestroy` for work started before mount. `onWillStart` receives no arguments; guard writes after `await` (see [Data Loading Component](#data-loading-component)). Use `onError` for descendant render errors.
 
 ---
 
@@ -125,20 +129,24 @@ onWillUnmount() {
 | Service        | Description         |
 | -------------- | ------------------- |
 | `orm`          | Database operations |
-| `rpc`          | RPC calls           |
 | `action`       | Execute actions     |
 | `dialog`       | Show dialogs        |
 | `notification` | Show notifications  |
-| `router`       | Navigation          |
-| `user`         | Current user        |
-| `company`      | Current company     |
+
+`rpc`, `router`, `user` and `company` are not services. Import the router and user directly; read the current company from the user when needed.
+
+```javascript
+import { router } from "@web/core/browser/router";
+import { user } from "@web/core/user";
+
+const company = user.activeCompany;
+```
 
 ### Use Service
 
 ```javascript
 setup() {
     this.orm = useService("orm");
-    this.rpc = useService("rpc");
     this.action = useService("action");
     this.dialog = useService("dialog");
     this.notification = useService("notification");
@@ -148,61 +156,58 @@ setup() {
 ### ORM Service
 
 ```javascript
-// Search
-const records = await this.orm.search("my.model", [["active", "=", true]]);
+// Component methods: search returns IDs; read and searchRead return records.
+async loadActive() {
+    const ids = await this.orm.search("my.model", [["active", "=", true]]);
+    return this.orm.read("my.model", ids, ["name", "value"]);
+}
 
-// Read
-const data = await this.orm.read("my.model", ids, ["name", "value"]);
-
-// Create
-const id = await this.orm.create("my.model", { name: "Test" });
-
-// Write
-await this.orm.write("my.model", [id], { name: "Updated" });
-
-// Unlink
-await this.orm.unlink("my.model", [id]);
+async editExample() {
+    const [id] = await this.orm.create("my.model", [{ name: "Test" }]);
+    await this.orm.write("my.model", [id], { name: "Updated" });
+    await this.orm.unlink("my.model", [id]);
+}
 ```
 
-### RPC Service
+### Controller RPC
 
 ```javascript
-// Call controller
-const result = await this.rpc("/my/controller", { param: "value" });
+import { rpc } from "@web/core/network/rpc";
+
+export function loadData() {
+    return rpc("/my/controller", { param: "value" });
+}
 ```
 
 ### Action Service
 
 ```javascript
-// Do action
-await this.action.doAction({
-  type: "ir.actions.act_window",
-  res_model: "my.model",
-  views: [
-    [false, "list"],
-    [false, "form"],
-  ],
-});
+openRecords() {
+    return this.action.doAction({
+        type: "ir.actions.act_window",
+        res_model: "my.model",
+        views: [[false, "list"], [false, "form"]],
+    });
+}
 ```
 
 ### Dialog Service
 
 ```javascript
-// Add dialog
-this.dialog.add(MyDialog, {
-    title: "My Dialog",
-    confirm: () => {...},
-});
+openDialog() {
+    this.dialog.add(MyDialog, {
+        title: _t("My Dialog"),
+        confirm: () => this.confirm(),
+    });
+}
 ```
 
 ### Notification Service
 
 ```javascript
-// Show notification
-this.notification.notify({
-  message: "Success!",
-  type: "success",
-});
+notifySuccess() {
+    this.notification.add(_t("Success!"), { type: "success" });
+}
 ```
 
 ---
@@ -233,10 +238,11 @@ increment() {
 
 ### Computed State
 
+Use a getter on the counter above and render it with `<span t-out="double"/>`.
+
 ```javascript
-setup() {
-    this.state = useState({count: 0});
-    this.double = computed(() => this.state.count * 2);
+get double() {
+    return this.state.count * 2;
 }
 ```
 
@@ -251,7 +257,7 @@ setup() {
 <templates xml:space="preserve">
     <t t-name="my_module.MyComponent" owl="1">
         <div class="my_component">
-            <h1 t-out="props.title"/>
+            <h1 t-out="props.value"/>
             <p t-out="state.message"/>
         </div>
     </t>
@@ -262,20 +268,17 @@ setup() {
 
 ```xml
 <button t-on-click="increment">Increment</button>
-<input t-on-change="onChange"/>
 ```
 
 ### Loops and Conditions
 
 ```xml
-<!-- Loop -->
-<div t-foreach="state.records" t-as="record" t-key="record.id">
-    <span t-out="record.name"/>
-</div>
-
-<!-- Condition -->
-<div t-if="state.show">Visible when true</div>
-<div t-else="">Visible when false</div>
+<t t-name="my_module.DataComponent">
+    <div t-if="!state.records.length">No records</div>
+    <div t-foreach="state.records" t-as="record" t-key="record.id">
+        <span t-out="record.name"/>
+    </div>
+</t>
 ```
 
 ---
@@ -286,20 +289,22 @@ setup() {
 
 ```javascript
 import { _t } from "@web/core/l10n/translation";
-
-this.message = _t("Hello World");
 ```
 
-### Translate with Parameters
+In a component with `this.state = useState({ message: "" })`, translate when setting the message:
 
 ```javascript
-this.message = _t("Hello %(name)s", { name: "John" });
+greet(name) {
+    this.state.message = name ? _t("Hello %(name)s", { name }) : _t("Hello World");
+}
 ```
 
 ### Translate in Template
 
 ```xml
-<span t-out="translate('Hello World')"/>
+<!-- Static template text is translated automatically. -->
+<span>Hello World</span>
+<span t-out="state.message"/>
 ```
 
 ---
@@ -310,10 +315,10 @@ this.message = _t("Hello %(name)s", { name: "John" });
 
 ```javascript
 import { Component, useState } from "@odoo/owl";
-import { _t } from "@web/core/l10n/translation";
 
 export class Counter extends Component {
   static template = "my_module.Counter";
+  static props = {};
 
   setup() {
     this.state = useState({ count: 0 });
@@ -344,27 +349,22 @@ export class Counter extends Component {
 ### Data Loading Component
 
 ```javascript
-import { Component, useState, onWillStart } from "@odoo/owl";
+import { Component, onWillStart, status, useState } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
 
 export class DataComponent extends Component {
   static template = "my_module.DataComponent";
+  static props = {};
 
   setup() {
     this.orm = useService("orm");
-    this.state = useState({
-      records: [],
-      loading: true,
+    this.state = useState({ records: [] });
+    onWillStart(async () => {
+      const records = await this.orm.searchRead("my.model", [], ["name"], { limit: 10 });
+      if (status(this) === "new") { // still awaiting the first render
+        this.state.records = records;
+      }
     });
-
-    onWillStart(this.loadData);
-  }
-
-  async loadData() {
-    this.state.records = await this.orm.search("my.model", [], {
-      limit: 10,
-    });
-    this.state.loading = false;
   }
 }
 ```
@@ -417,5 +417,5 @@ export class Everything extends Component {
 
 ## References
 
-- OWL documentation
-- Odoo 19 Web framework docs
+- [Odoo 19 OWL components](https://www.odoo.com/documentation/19.0/developer/reference/frontend/owl_components.html)
+- [Bundled OWL](https://github.com/odoo/odoo/blob/19.0/addons/web/static/lib/owl/owl.js) · [View widget loader](https://github.com/odoo/odoo/blob/19.0/addons/web/static/src/views/widgets/widget.js) · [ORM service](https://github.com/odoo/odoo/blob/19.0/addons/web/static/src/core/orm_service.js)

@@ -80,9 +80,9 @@ Use only the branches relevant to the plan.
 
 ### OWL And Assets
 
-- Which Odoo/OWL version is targeted?
+- Which bundled OWL version does the target use? Start with [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md) or [Odoo 20 (OWL 3)](../odoo-20.0/references/odoo-20-owl-guide.md).
 - Which asset bundle loads the component/template/style?
-- Is state owned by the parent, component, plugin/service, or backend model?
+- Who owns state: the parent, component, or backend? Is it local (`useState` in 19, signals in 20) or shared (service/sub-environment in 19, plugin in 20)?
 - Are props readonly and explicit?
 - Are listeners, intervals, refs, and async work cleaned up?
 

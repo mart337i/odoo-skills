@@ -9,6 +9,7 @@ Guide for using Odoo 19 mixins: mail.thread, activities, email aliases, and othe
 - [UTM Mixin](#utm-mixin)
 - [Website Mixins](#website-mixins)
 - [Rating Mixin](#rating-mixin)
+- [Portal Access](#portal-access)
 
 ---
 
@@ -26,7 +27,7 @@ class BusinessTrip(models.Model):
 
     name = fields.Char()
     partner_id = fields.Many2one('res.partner', 'Responsible')
-    guest_ids = fields.Many2many('res.partner', 'Participants')
+    guest_ids = fields.Many2many('res.partner', string='Participants')
 ```
 
 Add chatter to form view:
@@ -68,31 +69,22 @@ record.message_post(
 - `body` (str | Markup): Message body (escaped if str, use Markup for HTML)
 - `subject` (str): Message subject
 - `message_type` (str): `notification`, `comment`, `email`
-- `subtype` (str/xmlid): Message subtype
+- `subtype_xmlid` (str) or `subtype_id` (int): Message subtype; the XML ID takes precedence
 - `parent_id` (int): Reply to message
 - `attachments` (list): List of `(name, content)` tuples
 - `**kwargs`: Extra mail.message field values
 
-#### message_post_with_view
+#### message_post_with_source
 
-Send message using a QWeb template:
+Pass a QWeb view or a `mail.template` as a record or XML ID:
 
 ```python
-record.message_post_with_view(
+record.message_post_with_source(
     'my_module.my_template',
-    additional_context={'val': value},
+    render_values={'val': value},
 )
-```
 
-#### message_post_with_template
-
-Send message using an email template:
-
-```python
-record.message_post_with_template(
-    template_id,
-    composition_mode='comment',
-)
+record.message_post_with_source(self.env.ref('my_module.my_email_template'))
 ```
 
 ---
@@ -133,14 +125,11 @@ def message_update(self, msg_dict, update_vals=None):
 
 #### message_subscribe
 
-Add partners/channels as followers:
+Subscribe partners by `res.partner` ID:
 
 ```python
 # Subscribe partners
 record.message_subscribe(partner_ids=[pid1, pid2])
-
-# Subscribe channels
-record.message_subscribe(channel_ids=[cid1])
 
 # With specific subtypes
 record.message_subscribe(
@@ -158,7 +147,7 @@ Remove followers:
 record.message_unsubscribe(partner_ids=[pid1, pid2])
 
 # Unsubscribe current user
-record.message_unsubscribe_users()
+record.message_unsubscribe(partner_ids=[self.env.user.partner_id.id])
 ```
 
 ---
@@ -182,15 +171,7 @@ class MyModel(models.Model):
     partner_id = fields.Many2one('res.partner', tracking=1)
 ```
 
-Track changes in specific subfields:
-
-```python
-# Track all partner_id subfields
-partner_id = fields.Many2one('res.partner', tracking=True)
-
-# Track only name
-partner_id = fields.Many2one('res.partner', tracking='name')
-```
+Use `tracking=True` or an integer sequence to order changes. Tracking `partner_id` logs a change of partner, not edits to the partner's name.
 
 ---
 
@@ -203,7 +184,7 @@ Add activity support:
 ```python
 class MyModel(models.Model):
     _name = 'my.model'
-    _inherit = ['mail.activity.mixin']
+    _inherit = ['mail.thread', 'mail.activity.mixin']
 
     name = fields.Char()
 ```
@@ -211,20 +192,18 @@ class MyModel(models.Model):
 ### Activity Methods
 
 ```python
-# Schedule activity
-record.activity_schedule(
+activities = record.activity_schedule(
     'mail.mail_activity_data_todo',
     user_id=user.id,
     summary='Review this',
 )
 
-# Mark as done
-activities = record.activity_ids
-activities.action_done()
-
-# Feedback
-activities.action_feedback(feedback='Completed')
+# Later, complete only the scheduled activities
+if activities:
+    activities.action_feedback(feedback='Completed')
 ```
+
+Use `activities.action_done()` instead for completion without feedback. Either method deletes or archives the activity. Scheduling returns `False` when `mail_activity_automation_skip` is set.
 
 ---
 
@@ -232,7 +211,7 @@ activities.action_feedback(feedback='Completed')
 
 ### mail.alias.mixin
 
-Add email alias support:
+The mixin supplies `alias_id`. Set the required `alias_model_id` even on an empty recordset: Odoo creates the alias before its owner, then calls the hook again on the saved record. To receive mail for `my.model`, configure an alias domain and supply a unique `alias_name` when creating the owner.
 
 ```python
 class MyModel(models.Model):
@@ -240,31 +219,20 @@ class MyModel(models.Model):
     _inherit = ['mail.alias.mixin', 'mail.thread']
 
     name = fields.Char()
-    alias_id = fields.Many2one(
-        'mail.alias',
-        string='Alias',
-        ondelete="cascade",
-        required=True,
-    )
 
-    def get_alias_model_name(self, vals):
-        return self._name
-
-    def get_alias_values(self):
-        values = super().get_alias_values()
-        values.update({
-            'alias_defaults': 'name',
-        })
+    def _alias_get_creation_values(self):
+        values = super()._alias_get_creation_values()
+        values['alias_model_id'] = self.env['ir.model']._get_id(self._name)
         return values
 ```
 
-Create alias in data file:
+Alternatively, define a standalone alias for a `mail.thread` model. `alias_defaults` is text containing a Python dictionary literal:
 
 ```xml
 <record id="my_alias" model="mail.alias">
     <field name="alias_name">my-model</field>
     <field name="alias_model_id" ref="model_my_model"/>
-    <field name="alias_user_id" ref="base.user_admin"/>
+    <field name="alias_defaults">{'name': 'New'}</field>
 </record>
 ```
 
@@ -282,12 +250,9 @@ class MyModel(models.Model):
     _inherit = ['utm.mixin']
 
     name = fields.Char()
-    campaign_id = fields.Many2one('utm.campaign', 'Campaign')
-    source_id = fields.Many2one('utm.source', 'Source')
-    medium_id = fields.Many2one('utm.medium', 'Medium')
 ```
 
-This adds tracking for marketing campaigns.
+The mixin provides `campaign_id`, `source_id` and `medium_id`.
 
 ---
 
@@ -295,7 +260,7 @@ This adds tracking for marketing campaigns.
 
 ### website.published.mixin
 
-Add website publishing:
+The mixin provides `is_published` and `website_published`:
 
 ```python
 class MyModel(models.Model):
@@ -303,12 +268,11 @@ class MyModel(models.Model):
     _inherit = ['website.published.mixin']
 
     name = fields.Char()
-    website_published = fields.Boolean('Visible on Website')
 ```
 
 ### website.seo.metadata
 
-Add SEO metadata:
+The mixin provides translatable `website_meta_title` and `website_meta_description` fields:
 
 ```python
 class MyModel(models.Model):
@@ -316,8 +280,6 @@ class MyModel(models.Model):
     _inherit = ['website.seo.metadata']
 
     name = fields.Char()
-    website_meta_title = fields.Char('Meta Title')
-    website_meta_description = fields.Text('Meta Description')
 ```
 
 ---
@@ -326,26 +288,26 @@ class MyModel(models.Model):
 
 ### rating.mixin
 
-Add customer rating:
+Depend on `rating`. Its `rating.mixin` already inherits `mail.thread` and uses `partner_id` by default for the customer:
 
 ```python
 class MyModel(models.Model):
     _name = 'my.model'
-    _inherit = ['rating.mixin', 'mail.thread']
+    _inherit = ['rating.mixin']
 
     name = fields.Char()
+    partner_id = fields.Many2one('res.partner')
 ```
 
 ### Rating Methods
 
-```python
-# Send rating request
-record.rating_send_request(
-    rating_template='mail.mail_template_data_rating',
-)
+Pass a `mail.template` for the target model. For a `project.task`, check that `task._rating_get_partner()` has an email address. Odoo falls back to the project customer only when the task has no customer.
 
-# Get rating stats
-avg_rating = record.rating_get_stats()
+```python
+template = self.env.ref('project.rating_project_request_email_template')
+task.rating_send_request(template, force_send=False)
+stats = task.rating_get_stats()  # avg, total, percent
+avg_rating = stats['avg']
 ```
 
 ---
@@ -354,7 +316,7 @@ avg_rating = record.rating_get_stats()
 
 ### portal.mixin
 
-Add customer portal access:
+Define the URL for a matching controller route that checks record access or validates the access token:
 
 ```python
 class MyModel(models.Model):
@@ -363,22 +325,18 @@ class MyModel(models.Model):
 
     name = fields.Char()
     partner_id = fields.Many2one('res.partner', 'Customer')
+
+    def _compute_access_url(self):
+        super()._compute_access_url()
+        for record in self:
+            record.access_url = '/my/model/%s' % record.id
 ```
 
-Override access:
-
-```python
-def _compute_access_url(self):
-    super()._compute_access_url()
-    for record in self:
-        record.access_url = '/my/model/%s' % record.id
-
-def _get_portal_return_action(self):
-    return self.env.ref('my_module.my_model_action')
-```
+Use `record.get_portal_url()` for a link. Leave `_get_access_action()` inherited: it returns an action dictionary (such as `ir.actions.act_url`) or delegates to the backend, not an action record.
 
 ---
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/mixins.rst`
+- [Odoo 19 mixins](https://www.odoo.com/documentation/19.0/developer/reference/backend/mixins.html)
+- Source: `addons/mail/models/mail_thread.py`, `addons/mail/models/mail_alias_mixin_optional.py`, `addons/rating/models/rating_mixin.py`, `addons/portal/models/portal_mixin.py`

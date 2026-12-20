@@ -50,14 +50,14 @@ A client can get actions in 4 forms:
 | `domain` | list | Filtering domain |
 | `limit` | int | Number of records to display (default: 80) |
 
-### Example: Opening customers
+### Example: Opening companies
 
 ```python
 {
     "type": "ir.actions.act_window",
     "res_model": "res.partner",
     "views": [[False, "list"], [False, "form"]],
-    "domain": [["customer", "=", True]],
+    "domain": [["is_company", "=", True]],
 }
 ```
 
@@ -80,7 +80,7 @@ When defining actions from XML data files:
 | Attribute | Description |
 |-----------|-------------|
 | `view_mode` | Comma-separated list of view types (e.g., `list,form`) |
-| `view_ids` | Many2many to view objects |
+| `view_ids` | One2many to `ir.actions.act_window.view` |
 | `view_id` | Specific view to add to views list |
 
 ### Using ir.actions.act_window.view
@@ -106,18 +106,21 @@ When defining actions from XML data files:
 |-----------|------|-------------|
 | `id` | int | In-database identifier |
 | `model_id` | ref | Odoo model linked to the action |
-| `state` | string | Type of action: `code`, `object_create`, `object_write`, `multi` |
+| `state` | selection | Base states: `code`, `object_create`, `object_write`, `object_copy`, `multi`, `webhook` |
 | `code` | string | Python code to execute |
 
 ### State: code
 
+List buttons can supply only `active_ids`. Prefer `records` for the selection and fall back to `record` for a form action.
+
 ```xml
 <record model="ir.actions.server" id="print_instance">
     <field name="name">Res Partner Server Action</field>
-    <field name="model_id" ref="model_res_partner"/>
+    <field name="model_id" ref="base.model_res_partner"/>
     <field name="state">code</field>
     <field name="code">
-        raise Warning(record.name)
+if not (records or record):
+    raise UserError('Select a contact first.')
     </field>
 </record>
 ```
@@ -127,16 +130,18 @@ When defining actions from XML data files:
 ```xml
 <record model="ir.actions.server" id="open_form">
     <field name="name">Open Form Action</field>
-    <field name="model_id" ref="model_res_partner"/>
+    <field name="model_id" ref="base.model_res_partner"/>
     <field name="state">code</field>
     <field name="code">
-        if record.some_condition():
-            action = {
-                "type": "ir.actions.act_window",
-                "view_mode": "form",
-                "res_model": record._name,
-                "res_id": record.id,
-            }
+target = records or record
+if not target or len(target) != 1:
+    raise UserError('Select exactly one contact.')
+action = {
+    "type": "ir.actions.act_window",
+    "view_mode": "form",
+    "res_model": target._name,
+    "res_id": target.id,
+}
     </field>
 </record>
 ```
@@ -146,26 +151,30 @@ When defining actions from XML data files:
 | Attribute | Description |
 |-----------|-------------|
 | `crud_model_id` | Model in which to create a new record |
-| `link_field_id` | Many2one field on which to set newly created record |
-| `fields_lines` | Fields to override when creating |
+| `value` | Name passed directly to `env[crud_model_id.model].name_create(value)`, not a dictionary of fields or an expression |
+| `link_field_id` | Optional relation on the active record: set the new ID for Many2one or use `Command.link` for One2many/Many2many |
 
 ### State: object_write
 
-Updates the current record(s) following `fields_lines` specifications.
+`update_path` is a dotted ORM field path. For example, `partner_id.name` writes the related partner's `name`. `update_field_id` identifies the final field. `evaluation_type` selects a static `value`, an `equation`, or a `sequence` (`sequence_id`). For Many2many updates, `update_m2m_operation` selects `add`, `remove`, `set`, or `clear`.
 
 ### State: multi
 
 Executes several actions given through `child_ids`.
 
+### Execution access
+
+With `group_ids`, the caller must belong to an allowed group. Without groups, Odoo 19 runs the model-level write check under `sudo()` and separately checks existing target records in the caller's environment. For actions without saved targets, explicitly check caller permissions before performing sensitive operations.
+
 ### Evaluation Context
 
 Available variables in server actions:
 - `model` - Model object linked to the action
-- `record`/`records` - Record/recordset on which the action is triggered
+- `record`/`records` - Active record/recordset; either can be `None`
 - `env` - Odoo Environment
-- `datetime`, `dateutil`, `time`, `timezone` - Python modules
+- `datetime`, `dateutil`, `time`, `timezone` - Date and time helpers
 - `log(message, level='info')` - Logging function
-- `Warning` - Constructor for Warning exception
+- `UserError` - Exception for user-facing errors
 
 ---
 
@@ -179,11 +188,11 @@ Available variables in server actions:
 |-----------|------|-------------|
 | `name` | string | Used as file name if `print_report_name` not specified |
 | `model` | string | Model your report will be about |
-| `report_type` | string | `qweb-pdf` or `qweb-html` |
+| `report_type` | selection | `qweb-pdf` (default), `qweb-html`, `qweb-text` |
 | `report_name` | string | External ID of the qweb template |
 | `print_report_name` | string | Python expression for report name |
-| `groups_id` | Many2many | Groups allowed to view/use the report |
-| `multi` | boolean | If True, not displayed on form view |
+| `group_ids` | Many2many | Filters Print-menu bindings. Enforce sensitive report permissions and record access on the server. |
+| `binding_view_types` | string | Use `list` for a list-only Print menu binding. |
 | `paperformat_id` | Many2one | Paper format to use |
 | `attachment_use` | boolean | Generate once, then reprint from stored report |
 | `attachment` | string | Python expression for attachment name |
@@ -219,11 +228,12 @@ If you define your report through a `<record>` and want it in the Print menu:
 ```python
 {
     "type": "ir.actions.client",
-    "tag": "pos.ui"
+    "tag": "display_notification",
+    "params": {"message": "Record saved.", "type": "success"},
 }
 ```
 
-Tells the client to start the Point of Sale interface.
+Use a tag registered in the web client's `actions` registry. Point of Sale opens via an HTTP route such as `/pos/ui/<config_id>`.
 
 ---
 
@@ -274,7 +284,7 @@ def _cron_do_something(self, *, limit=300):
     records = self.search(domain, limit=limit)
     records.do_something()
     # notify progression
-    remaining = 0 if len(records) == limit else self.search_count(domain)
+    remaining = self.search_count(domain) if len(records) == limit else 0
     self.env['ir.cron']._commit_progress(len(records), remaining=remaining)
 ```
 
@@ -292,12 +302,9 @@ def _cron_do_something(self):
             record = record.try_lock_for_update().filtered_domain(domain)
             if not record:
                 continue
-            try:
-                record.do_something(conn)
-                if not self.env['ir.cron']._commit_progress(1):
-                    break
-            except Exception:
-                self.env.cr.rollback()
+            record.do_something(conn)
+            if not self.env['ir.cron']._commit_progress(1):
+                break
 ```
 
 ### Running cron functions
@@ -338,4 +345,5 @@ Action appears in the **Print** contextual menu.
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/actions.rst`
+- [Odoo 19 actions](https://www.odoo.com/documentation/19.0/developer/reference/backend/actions.html)
+- Odoo 19 source: `odoo/addons/base/models/ir_actions.py`, `odoo/addons/base/models/ir_actions_report.py`, `odoo/addons/base/models/ir_cron.py`, `addons/web/static/src/webclient/actions/client_actions.js`, `addons/point_of_sale/controllers/main.py`.

@@ -73,8 +73,8 @@ In development branches, apply guidelines more broadly to modified code. Recomme
 
 ### Security And Access
 
-- Persistent models have appropriate `ir.model.access.csv` entries.
-- Record rules match realistic users, groups, and company contexts.
+- Through 19.0, check `ir.model.access.csv` and `ir.rule`. In 20.0, check `ir.access` operations and domains.
+- Test grants and restrictions with realistic users, groups, and company contexts.
 - Portal/public controllers explicitly validate identity, ownership, auth mode, CSRF needs, and input.
 - Groups, ACLs, record rules, domains, `sudo()`, and multi-company isolation are reviewed together.
 - Exceptions use Odoo exception classes: `UserError`, `ValidationError`, `AccessError`, etc.
