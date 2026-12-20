@@ -26,7 +26,7 @@ registries, and field widgets.
 - Use a model test for business rules that do not require HTTP.
 - Use an HTTP test for route status, auth, redirects, ownership, CSRF, and rendered content.
 - Use a browser/tour test for real interaction, assets, templates, client state, and navigation.
-- Use JavaScript unit tests for isolated client behavior and service/registry integration.
+- Use QUnit in Odoo 17 and HOOT for new JS tests in 18+. In 20, check whether a service has moved to an Owl plugin.
 - Add negative tests for anonymous access, another portal user's record, invalid IDs, invalid tokens, and cross-company data.
 
 ## Always Apply

@@ -27,6 +27,7 @@ File: `__manifest__.py`
     'version': '1.0',
     'depends': ['base'],
     'author': "Author Name",
+    'license': 'LGPL-3',
     'category': 'Category',
     'description': """
     Description text
@@ -43,6 +44,8 @@ File: `__manifest__.py`
 ---
 
 ## Required Fields
+
+Declare `name`, `author` and `license`. Missing or empty `author` and `license` trigger warnings. The loader falls back to `contributors`, then `maintainer`, then `''` for the author, and `LGPL-3` for the license.
 
 ### name (str, required)
 
@@ -225,7 +228,7 @@ def post_init_hook(env):
     pass
 
 def uninstall_hook(env):
-    """Executed after module uninstallation"""
+    """Runs before module_uninstall() removes the module's data."""
     pass
 ```
 
@@ -328,4 +331,4 @@ This module adds awesome functionality to Odoo.
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/module.rst`
+- [Odoo 19 manifests](https://www.odoo.com/documentation/19.0/developer/reference/backend/module.html) · `odoo/modules/module.py`

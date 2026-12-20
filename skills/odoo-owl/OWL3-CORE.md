@@ -1,6 +1,8 @@
 # OWL 3 Core
 
-Use this as a compact map of OWL 3 core concepts. Verify local OWL version before applying it in Odoo projects.
+For addons read the version guide first: [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md) uses static props, `useState` and services; [Odoo 20 (OWL 3)](../odoo-20.0/references/odoo-20-owl-guide.md) uses the APIs below.
+
+The Odoo 20 bundle also exports `props`, `plugin` and `status`. [Standalone OWL 3 beta.3](https://github.com/odoo/owl/blob/v3.0.0-beta.3/packages/owl-runtime/src/index.ts) exports `useProps`, `usePlugin` and `STATUS` instead. Check the installed exports before using aliases or status constants.
 
 ## What OWL Is
 
@@ -24,8 +26,8 @@ Core:
 - `Portal`: render content elsewhere in the DOM.
 - `mount`: mount a root component.
 - `xml`: define inline templates.
-- `props`: declare and validate component props.
-- `status`: read component status.
+- `useProps`: declare and validate component props.
+- `useScope`: capture the active scope; read `scope.status` or call `scope.isDestroyed()`.
 
 Reactivity:
 
@@ -38,7 +40,7 @@ Reactivity:
 Plugins and lifetime:
 
 - `Plugin`: base class for shared state/logic.
-- `plugin`: import a plugin dependency.
+- `usePlugin`: consume a provided plugin.
 - `providePlugins`: provide plugins to a subtree.
 - `Scope`: lifetime handle for components and plugins.
 
@@ -92,30 +94,30 @@ Use `t-component` only for dynamic component classes, and keep that dynamic choi
 
 ## Props
 
-Props are owned by the parent and should be treated as readonly by the child. In OWL 3, a component explicitly imports props using `props()` or `prop()`.
+Props belong to the parent. Read changing values through `this.props` after declaring `props = useProps(...)`. Use `useProps.static(key, type)` only when the prop's identity cannot change.
 
-Use `props()` when values may change or multiple props are needed. Use `prop()` for a small number of identity-stable props such as models, event buses, or signals.
-
-Typed props are validated in dev mode:
+Typed props are validated in dev mode. Use `.optional()` or `.optional(defaultValue)` on the validator:
 
 ```js
-import { Component, props, types as t } from "@odoo/owl";
+import { Component, t, useProps } from "@odoo/owl";
 
 class ProductList extends Component {
-  props = props({
+  props = useProps({
     items: t.array(t.object({ id: t.number(), label: t.string() })),
-    "onSelect?": t.function(),
+    onSelect: t.function().optional(),
   });
 }
 ```
 
-If a component validates props and uses slots, include `slots?` when it needs to consume or forward slots.
+To read or forward slots explicitly, include `slots: t.object().optional()` in the schema.
 
 ## Plugins Replace Env In OWL 3
 
-OWL 3 removes OWL 2's `env`. Shared state/services should be modeled as plugins.
+Native OWL 3 uses plugins for shared state. Odoo 20 retains `this.env` through its compatibility layer. Provide a plugin at app startup or in an ancestor before consuming it:
 
 ```js
+import { Component, Plugin, providePlugins, signal, usePlugin, xml } from "@odoo/owl";
+
 class Notifications extends Plugin {
   items = signal.Array([]);
 
@@ -125,8 +127,15 @@ class Notifications extends Plugin {
 }
 
 class Header extends Component {
-  notifications = plugin(Notifications);
+  static template = xml`<span t-out="this.notifications.items().length"/>`;
+  notifications = usePlugin(Notifications);
+}
+
+class Root extends Component {
+  static components = { Header };
+  static template = xml`<Header/>`;
+  setup() {
+    providePlugins([Notifications]);
+  }
 }
 ```
-
-Use `providePlugins()` for subtree-scoped services. Use app-level plugins for global state.

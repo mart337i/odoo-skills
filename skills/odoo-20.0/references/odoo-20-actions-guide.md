@@ -33,7 +33,7 @@ A client can get actions in 4 forms:
 
 ### Odoo 20 Action Notes
 
-- Use `group_ids` on technical action/report records where access to the action itself is restricted; older `groups_id` examples are stale for 20.0 targets.
+- Use `group_ids` to filter action bindings. Check permissions separately when executing the action.
 - Activity plans and automations gained release-note improvements. When triggering activities from actions or automations, inspect the target source for role-assignment fields before hardcoding user-only assignment.
 - Sharing a link to the current search now preserves filters/grouping. If an action depends on context defaults, test copied/shared URLs as well as direct menu entry.
 
@@ -56,14 +56,14 @@ A client can get actions in 4 forms:
 | `domain` | list | Filtering domain |
 | `limit` | int | Number of records to display (default: 80) |
 
-### Example: Opening customers
+### Example: Opening companies
 
 ```python
 {
     "type": "ir.actions.act_window",
     "res_model": "res.partner",
     "views": [[False, "list"], [False, "form"]],
-    "domain": [["customer", "=", True]],
+    "domain": [["is_company", "=", True]],
 }
 ```
 
@@ -86,10 +86,10 @@ When defining actions from XML data files:
 | Attribute | Description |
 |-----------|-------------|
 | `view_mode` | Comma-separated list of view types (e.g., `list,form`) |
-| `view_ids` | Many2many to view objects |
+| `view_ids` | One2many to `ir.actions.act_window.view` |
 | `view_id` | Specific view to add to views list |
 
-Odoo 20 stores the resolved window-action `views` value as JSON. XML definitions should still use the documented action fields, but custom scripts that write or compare stored `views` must expect JSON-backed data.
+Odoo 20 computes `views` as a `fields.Json` value. Configure the fields above rather than writing `views` directly.
 
 ### Using ir.actions.act_window.view
 
@@ -114,18 +114,21 @@ Odoo 20 stores the resolved window-action `views` value as JSON. XML definitions
 |-----------|------|-------------|
 | `id` | int | In-database identifier |
 | `model_id` | ref | Odoo model linked to the action |
-| `state` | string | Type of action: `code`, `object_create`, `object_write`, `multi` |
+| `state` | selection | Base states: `code`, `object_create`, `object_write`, `object_copy`, `multi`, `webhook` |
 | `code` | string | Python code to execute |
 
 ### State: code
 
+List buttons can supply only `active_ids`. Prefer `records` for the selection and fall back to `record` for a form action.
+
 ```xml
 <record model="ir.actions.server" id="print_instance">
     <field name="name">Res Partner Server Action</field>
-    <field name="model_id" ref="model_res_partner"/>
+    <field name="model_id" ref="base.model_res_partner"/>
     <field name="state">code</field>
     <field name="code">
-        raise Warning(record.name)
+if not (records or record):
+    raise UserError('Select a contact first.')
     </field>
 </record>
 ```
@@ -135,16 +138,18 @@ Odoo 20 stores the resolved window-action `views` value as JSON. XML definitions
 ```xml
 <record model="ir.actions.server" id="open_form">
     <field name="name">Open Form Action</field>
-    <field name="model_id" ref="model_res_partner"/>
+    <field name="model_id" ref="base.model_res_partner"/>
     <field name="state">code</field>
     <field name="code">
-        if record.some_condition():
-            action = {
-                "type": "ir.actions.act_window",
-                "view_mode": "form",
-                "res_model": record._name,
-                "res_id": record.id,
-            }
+target = records or record
+if not target or len(target) != 1:
+    raise UserError('Select exactly one contact.')
+action = {
+    "type": "ir.actions.act_window",
+    "view_mode": "form",
+    "res_model": target._name,
+    "res_id": target.id,
+}
     </field>
 </record>
 ```
@@ -154,28 +159,30 @@ Odoo 20 stores the resolved window-action `views` value as JSON. XML definitions
 | Attribute | Description |
 |-----------|-------------|
 | `crud_model_id` | Model in which to create a new record |
-| `link_field_id` | Many2one field on which to set newly created record |
-| `fields_lines` | Fields to override when creating |
+| `value` | Name passed directly to `env[crud_model_id.model].name_create(value)`, not a dictionary of fields or an expression |
+| `link_field_id` | Optional relation on the active record: set the new ID for Many2one or use `Command.link` for One2many/Many2many |
 
 ### State: object_write
 
-Updates the current record(s) following `fields_lines` specifications.
+`update_path` is a dotted ORM field path. For example, `partner_id.name` writes the related partner's `name`. `update_field_id` identifies the final field. `evaluation_type` selects a static `value`, an `equation`, or a `sequence` (`sequence_id`). For Many2many updates, `update_m2m_operation` selects `add`, `remove`, `set`, or `clear`.
 
 ### State: multi
 
 Executes several actions given through `child_ids`.
 
-Odoo 20 performs additional execution checks for server actions. A server action without explicit `group_ids` may require write access on the target model/records, so add explicit groups or adjust access domains when migrating actions that previously behaved as effectively unrestricted.
+### Execution access
+
+With `group_ids`, the caller must belong to an allowed group. Otherwise the runner checks write access, including on existing target records. Review the effects of the action separately, especially writes through related fields.
 
 ### Evaluation Context
 
 Available variables in server actions:
 - `model` - Model object linked to the action
-- `record`/`records` - Record/recordset on which the action is triggered
+- `record`/`records` - Active record/recordset; either can be `None`
 - `env` - Odoo Environment
-- `datetime`, `dateutil`, `time`, `timezone` - Python modules
+- `datetime`, `dateutil`, `time`, `timezone` - Date and time helpers
 - `log(message, level='info')` - Logging function
-- `Warning` - Constructor for Warning exception
+- `UserError` - Exception for user-facing errors
 
 ---
 
@@ -189,11 +196,11 @@ Available variables in server actions:
 |-----------|------|-------------|
 | `name` | string | Used as file name if `print_report_name` not specified |
 | `model` | string | Model your report will be about |
-| `report_type` | string | Report type such as `qweb-pdf-wkhtmltopdf` or `qweb-html` |
+| `report_type` | selection | `qweb-pdf` (default), `qweb-html`, `qweb-text` |
 | `report_name` | string | External ID of the qweb template |
 | `print_report_name` | string | Python expression for report name |
-| `group_ids` | Many2many | Groups allowed to view/use the report |
-| `multi` | boolean | If True, not displayed on form view |
+| `group_ids` | Many2many | Filters Print-menu bindings. Enforce sensitive report permissions and record access on the server. |
+| `binding_view_types` | string | Use `list` for a list-only Print menu binding. |
 | `paperformat_id` | Many2one | Paper format to use |
 | `attachment_use` | boolean | Generate once, then reprint from stored report |
 | `attachment` | string | Python expression for attachment name |
@@ -229,11 +236,12 @@ If you define your report through a `<record>` and want it in the Print menu:
 ```python
 {
     "type": "ir.actions.client",
-    "tag": "pos.ui"
+    "tag": "display_notification",
+    "params": {"message": "Record saved.", "type": "success"},
 }
 ```
 
-Tells the client to start the Point of Sale interface.
+Use a tag registered in the web client's `actions` registry. Point of Sale opens via an HTTP route such as `/pos/ui/<config_id>`.
 
 Client action `params` is JSON-backed through text storage in Odoo 20. XML data or migration scripts should provide valid dict/JSON-like values, not arbitrary Python-only objects.
 
@@ -286,7 +294,7 @@ def _cron_do_something(self, *, limit=300):
     records = self.search(domain, limit=limit)
     records.do_something()
     # notify progression
-    remaining = 0 if len(records) == limit else self.search_count(domain)
+    remaining = self.search_count(domain) if len(records) == limit else 0
     self.env['ir.cron']._commit_progress(len(records), remaining=remaining)
 ```
 
@@ -304,12 +312,9 @@ def _cron_do_something(self):
             record = record.try_lock_for_update().filtered_domain(domain)
             if not record:
                 continue
-            try:
-                record.do_something(conn)
-                if not self.env['ir.cron']._commit_progress(1):
-                    break
-            except Exception:
-                self.env.cr.rollback()
+            record.do_something(conn)
+            if not self.env['ir.cron']._commit_progress(1):
+                break
 ```
 
 ### Running cron functions
@@ -350,4 +355,4 @@ Action appears in the **Print** contextual menu.
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/actions.rst`
+- Odoo 20 source: `odoo/addons/base/models/ir_actions.py`, `odoo/addons/base/models/ir_actions_report.py`, `odoo/addons/base/models/ir_cron.py`, `addons/web/static/src/webclient/actions/client_actions.js`, `addons/point_of_sale/controllers/main.py`.

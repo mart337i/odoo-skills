@@ -22,16 +22,17 @@ Compact checklist. Consult Odoo docs or `$ODOO_SOURCE` for exact behavior when v
 
 ## XML, Views, And Data
 
-- XML IDs are stable and descriptive.
-- View IDs follow `view_{model}_{type}[_suffix]` where practical.
+- Preserve existing XML IDs, including those containing `tree` after a view becomes `list`.
+- For new views, use `<model_name>_view_<view_type>` with dots replaced by underscores, e.g. `res_partner_view_form`.
 - Actions and menus are named by model or purpose.
 - User-facing strings are translatable.
 - Keep inherited views narrow: target stable anchors and avoid broad XPath rewrites.
 
 ## Security
 
-- Every new persistent model needs appropriate `ir.model.access.csv` entries.
-- Record rules must be tested against realistic users, groups, and company contexts.
+- Through Odoo 19, define model grants in `security/ir.model.access.csv` and record rules in `ir.rule` XML.
+- In Odoo 20, use `ir.access` for both, normally in `security/ir.access.csv`. Specify `operation` and any `domain`. A blank group restricts all users; `base.group_everyone` grants access to all users.
+- Test grants and restrictions with realistic users, groups, and company contexts.
 - Portal/public controllers need explicit auth, access, and data exposure review.
 - Check groups, ACLs, record rules, `sudo()`, domains, and multi-company isolation together.
 

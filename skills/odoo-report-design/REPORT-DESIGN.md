@@ -59,12 +59,19 @@ Python. The template should compose already-authorized values.
 
 Use:
 
-- `t-out` for escaped text and dynamic attributes
+- `t-out` for escaped text content
+- `t-att-*` for attribute expressions and `t-attf-*` for formatted attributes
 - `t-field` when Odoo field formatting is required
 - `t-if`, `t-elif`, and `t-else` for display conditions
 - `t-foreach` and `t-as` for collections
 - `t-call` for reusable template boundaries
-- `t-lang` plus a language-aware record context for translated documents
+
+For translated documents, set `doc_lang` to `doc.partner_id.lang or user.lang`
+and call `<t t-call="my_module.report_document" t-lang="doc_lang"/>`.
+`t-lang` requires `t-call` on the same node. It translates the called template,
+not the caller's inline body. In that template, use
+`<t t-set="doc" t-value="doc.with_context(lang=doc_lang)"/>` before reading
+translated fields.
 
 Check these cases explicitly:
 

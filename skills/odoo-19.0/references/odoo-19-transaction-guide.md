@@ -51,47 +51,41 @@ Begin Transaction
 ### Catch Database Errors
 
 ```python
-from odoo.exceptions import ValidationError, UserError
+from odoo.exceptions import ValidationError
 from psycopg2 import errors
 
-try:
-    record.write({'field': 'value'})
-except errors.UniqueViolation as e:
-    raise ValidationError("Duplicate value!")
-except errors.NotNullViolation as e:
-    raise ValidationError("Required field missing!")
+def _update_code(self, code):
+    self.env.cr.flush()  # Let failures from earlier work propagate separately
+    try:
+        with self.env.cr.savepoint():
+            self.write({'code': code})
+    except errors.UniqueViolation as exc:
+        if exc.diag.constraint_name != 'my_model_unique_code':
+            raise
+        raise ValidationError(self.env._('Duplicate code.')) from exc
 ```
+
+SQL can run during `write()` or later at flush. Match the actual constraint name and catch outside the block so the savepoint handles failures from both the write and the exit flush.
 
 ---
 
 ## Savepoints
 
-Savepoints isolate errors within a transaction.
+By default `cr.savepoint()` flushes before creating the savepoint and again before releasing it. On a block or exit-flush failure, Odoo clears ORM state and rolls back to the savepoint. Release does not commit the transaction.
 
 ### Using Savepoints
 
+Only skip an item if its validation failure is recoverable and the items are independent.
+
 ```python
-def process_records(self):
+def _process_records(self):
+    self.env.cr.flush()
     for record in self:
-        # Create savepoint before each record
-        self.env.cr.execute("SAVEPOINT my_savepoint")
-
         try:
-            record.process()
-        except Exception as e:
-            # Rollback to savepoint on error
-            self.env.cr.execute("ROLLBACK TO SAVEPOINT my_savepoint")
-            _logger.warning("Failed to process %s: %s", record, e)
-```
-
-### Release Savepoint
-
-```python
-try:
-    record.process()
-finally:
-    # Release savepoint
-    self.env.cr.execute("RELEASE SAVEPOINT my_savepoint")
+            with self.env.cr.savepoint():
+                record.write({'state': 'done'})
+        except ValidationError as exc:
+            _logger.warning("Skipped record %s: %s", record.id, exc)
 ```
 
 ---
@@ -100,36 +94,21 @@ finally:
 
 ### Retry on Serialization Failure
 
-```python
-from odoo.exceptions import UserError
-from psycopg2 import OperationalError
-
-def retry_on_failure(max_retries=3):
-    def decorator(func):
-        def wrapper(self, *args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return func(self, *args, **kwargs)
-                except OperationalError as e:
-                    if e.pgcode == '40001':  # Serialization failure
-                        if attempt < max_retries - 1:
-                            self.env.cr.rollback()
-                            self.env.cr.execute("SAVEPOINT retry_savepoint")
-                            continue
-                    raise
-        return wrapper
-    return decorator
-```
+Let `SerializationFailure`, `DeadlockDetected`, `LockNotAvailable` and Odoo's `ConcurrencyError` propagate. `retrying()` in `odoo/service/model.py` can retry the whole request transaction with backoff (up to five attempts total). Do not retry a model method in isolation. Keep external side effects safe to repeat.
 
 ### Handle Validation Errors
 
+`@api.constrains` validates during `create()` or `write()` when a declared field is supplied. For a pre-write check, validate explicitly before calling `write()`.
+
 ```python
+from odoo import api
 from odoo.exceptions import ValidationError
+from odoo.tools.mail import single_email_re
 
 @api.constrains('email')
 def _check_email(self):
     for record in self:
-        if not tools.email_validation(record.email):
+        if record.email and not single_email_re.fullmatch(record.email):
             raise ValidationError("Invalid email: %s" % record.email)
 ```
 
@@ -139,53 +118,30 @@ def _check_email(self):
 
 ### What is Serialization Failure?
 
-Occurs when two transactions try to modify the same data concurrently.
+Concurrent updates can conflict even with batched writes. Batching reduces round trips, but does not prevent conflicts.
 
-### Avoid Serialization Failures
+### Batch Updates
 
 ```python
-# BAD: Loop with search and write
-def process(self):
-    for record in self.search([('state', '=', 'draft')]):
-        record.write({'state': 'done'})
-
-# GOOD: Single write
-def process(self):
-    self.search([('state', '=', 'draft')]).write({'state': 'done'})
+# When all items must succeed together, write the batch at once.
+self.filtered_domain([('state', '=', 'draft')]).write({'state': 'done'})
 ```
 
-### Use SQL FOR UPDATE
+### Lock Records for Update
+
+`lock_for_update()` ignores empty recordsets and raises `LockError` if it cannot lock all requested rows. Use `try_lock_for_update()` only when processing a subset is acceptable.
 
 ```python
-self.env.cr.execute("SELECT id FROM my_model WHERE id IN %s FOR UPDATE", (tuple(self.ids),))
-# Process records
+if self.ids:
+    self.lock_for_update()
+    self.write({'state': 'done'})
 ```
 
 ---
 
 ## Commit and Rollback
 
-### Auto Commit
-
-Odoo auto-commits after successful operations.
-
-```python
-# Transaction is auto-committed
-record.write({'field': 'value'})
-```
-
-### Manual Rollback
-
-```python
-try:
-    # Multiple operations
-    record1.write({'field': 'value'})
-    record2.write({'field': 'value'})
-except Exception as e:
-    # Rollback entire transaction
-    self.env.cr.rollback()
-    raise
-```
+Odoo commits a successful request transaction, not each ORM call. Flushing sends changes to PostgreSQL without committing them. Let failures propagate to abort the request; do not commit or roll back the framework's cursor yourself. Use a savepoint for partial recovery.
 
 ---
 
@@ -207,50 +163,8 @@ def create_records(self, values_list):
 ### Use Context for Special Cases
 
 ```python
-# Skip tracking for bulk update
+# Disable mail.thread features, including tracking, for this write
 records.with_context(tracking_disable=True).write({'field': 'value'})
-```
-
-### Validate Before Writing
-
-```python
-@api.constrains('email')
-def _check_email(self):
-    # Validate before write
-    for record in self:
-        if not tools.email_validation(record.email):
-            raise ValidationError("Invalid email")
-```
-
----
-
-## Common Patterns
-
-### Safe Update Pattern
-
-```python
-def safe_update(self, values):
-    try:
-        self.write(values)
-    except errors.UniqueViolation:
-        raise UserError("Duplicate entry!")
-    except errors.NotNullViolation:
-        raise UserError("Required field missing!")
-```
-
-### Bulk Processing with Savepoints
-
-```python
-def bulk_process(self, records):
-    for record in records:
-        self.env.cr.execute("SAVEPOINT process_savepoint")
-        try:
-            record.process()
-        except Exception as e:
-            self.env.cr.execute("ROLLBACK TO SAVEPOINT process_savepoint")
-            _logger.warning("Failed: %s", e)
-        finally:
-            self.env.cr.execute("RELEASE SAVEPOINT process_savepoint")
 ```
 
 ---
@@ -258,4 +172,4 @@ def bulk_process(self, records):
 ## References
 
 - PostgreSQL documentation on transactions
-- Odoo 19 ORM documentation
+- [Odoo 19 ORM](https://www.odoo.com/documentation/19.0/developer/reference/backend/orm.html) · `odoo/sql_db.py`, `odoo/orm/models.py`

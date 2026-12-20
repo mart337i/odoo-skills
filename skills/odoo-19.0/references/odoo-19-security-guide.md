@@ -135,10 +135,11 @@ Record rules are **default-allow**: if access rights grant access and no rule ap
 
 | Variable      | Description                                     |
 | ------------- | ----------------------------------------------- |
-| `time`        | Python's `time` module                          |
 | `user`        | Current user (singleton recordset)              |
 | `company_id`  | Current user's selected company (single id)     |
-| `company_ids` | All companies the user has access (list of ids) |
+| `company_ids` | Currently enabled companies (`env.companies.ids`) |
+
+Odoo 19's `ir.rule._eval_context()` does not supply `time` to `domain_force`. Server action code has a different evaluation context.
 
 ### Example: Multi-Company Rule
 
@@ -197,44 +198,28 @@ notes = fields.Text('Internal Notes', groups='base.group_system')
 
 ### Unsafe Public Methods
 
-Any public method can be executed via RPC call. Methods starting with `_` are not callable from action buttons or external API.
+Treat public model methods, record IDs and arguments as RPC inputs. Prefix new internal helpers with `_`. Use `@api.private` to block RPC on an existing public name or ORM method. Neither convention authorizes the caller.
 
-> **Odoo 19**: Use `@api.private` decorator to explicitly prevent RPC access on any method.
+Check record access and business permissions in the caller's environment. If the transition itself is restricted, enforce it on direct writes too.
 
 ```python
-# BAD: this method is public and arguments can not be trusted
-def action_done(self):
-    if self.state == "draft" and self.env.user.has_group('base.manager'):
-        self._set_state("done")
+from odoo.exceptions import AccessError, UserError
 
-# GOOD: use @api.private (Odoo 19) or underscore prefix
-@api.private
-def _set_state(self, new_state):
-    self.sudo().write({"state": new_state})
+def action_done(self):
+    self.ensure_one()
+    self.check_access('write')
+    if not self.env.user.has_group('base.group_system'):
+        raise AccessError(self.env._('Administrator access required.'))
+    if self.state != 'draft':
+        raise UserError(self.env._('Only drafts can be completed.'))
+    return self.write({'state': 'done'})
 ```
 
 ### Bypassing the ORM
 
 **Never** use the database cursor directly when the ORM can do the same thing!
 
-#### Wrong (very bad)
-
-```python
-# SQL injection vulnerability
-self.env.cr.execute('SELECT id FROM auction_lots WHERE auction_id in (' +
-                    ','.join(map(str, ids)) + ') AND state=%s AND obj_price > 0',
-                    ('draft',))
-```
-
-#### Better (no injection, but still wrong)
-
-```python
-self.env.cr.execute('SELECT id FROM auction_lots WHERE auction_id in %s '
-                    'AND state=%s AND obj_price > 0',
-                    (tuple(ids), 'draft',))
-```
-
-#### Best (use ORM)
+#### Preferred: use the ORM
 
 ```python
 auction_lots_ids = self.search([
@@ -244,42 +229,24 @@ auction_lots_ids = self.search([
 ]).ids
 ```
 
-#### Using SQL class (recommended)
+#### SQL injection and access control
+
+If SQL is unavoidable, bind values with `odoo.tools.SQL`. Never concatenate or interpolate input into SQL. Parameter binding does not enforce ACLs, record rules or field permissions. Limit SQL to authorized records and readable fields. For example, given the lot IDs from the ORM search above:
 
 ```python
 from odoo.tools import SQL
 
-auction_lots_ids = self.env.execute_query(SQL("""
-    SELECT id FROM auction_lots
-    WHERE auction_id IN %s AND state = %s AND obj_price > 0
-""", tuple(ids), 'draft'))
+ordered_ids = []
+if auction_lots_ids:
+    self.flush_model(['obj_price'])
+    rows = self.env.execute_query(SQL(
+        'SELECT id FROM %s WHERE id IN %s ORDER BY obj_price DESC, id',
+        SQL.identifier(self._table), tuple(auction_lots_ids),
+    ))
+    ordered_ids = [row[0] for row in rows]
 ```
 
-### SQL Injections
-
-**Never** use Python string concatenation (+) or interpolation (%) for SQL queries.
-
-Use psycopg2 parameter passing or `odoo.tools.SQL` wrapper.
-
-```python
-# BAD: SQL injection vulnerability
-self.env.cr.execute('SELECT distinct child_id FROM account_account_consol_rel '
-                    'WHERE parent_id IN ('+','.join(map(str, ids))+')')
-
-# GOOD: use parameter passing
-self.env.cr.execute('SELECT DISTINCT child_id '
-                    'FROM account_account_consol_rel '
-                    'WHERE parent_id IN %s',
-                    (tuple(ids),))
-
-# BETTER: use SQL wrapper
-from odoo.tools import SQL
-self.env.cr.execute(SQL("""
-    SELECT DISTINCT child_id
-    FROM account_account_consol_rel
-    WHERE parent_id IN %s
-""", tuple(ids)))
-```
+Skip empty ID lists to avoid `IN ()`. `execute_query()` returns `list[tuple]`, even for one column. Use `execute_query_dict()` for named columns. For this simple ordering, prefer `search(..., order='obj_price DESC, id')`.
 
 ### Building Domains
 
@@ -292,9 +259,9 @@ security_domain = [('user_id', '=', self.env.uid)]
 domain += security_domain  # can have side effects
 self.search(domain)
 
-# GOOD: use Domain class
+# GOOD: combine server-defined filters rather than accepting a raw domain
 from odoo.fields import Domain
-domain = Domain(...)
+domain = Domain('state', '=', 'draft')
 domain &= Domain('user_id', '=', self.env.uid)
 self.search(domain)
 ```
@@ -326,6 +293,7 @@ Avoid using `t-raw` for rich-text content - it's an XSS vector.
 
 ```python
 from markupsafe import Markup
+from odoo.tools import html_escape
 
 # data is TEXT
 code = html_escape(data)  # Convert to CODE
@@ -335,6 +303,7 @@ self.website_description = Markup("<strong>%s</strong>") % code
 **Sanitizing** converts CODE to SAFER CODE (but not necessarily safe).
 
 ```python
+from markupsafe import Markup
 from odoo.tools import html_sanitize
 
 code = Markup("<p class='text-warning'>Important</p>")
@@ -343,39 +312,29 @@ html_sanitize(code, strip_classes=True)  # => Markup('<p>Important</p>')
 
 ### Evaluating Content
 
-Avoid `eval()` - use `ast.literal_eval()` for parsing.
+Never evaluate untrusted expressions with `eval()` or `safe_eval()`. For bounded Python literal data, use `ast.literal_eval()` and validate the resulting structure and allowed fields before use.
 
 ```python
-# BAD: very bad
-domain = eval(self.filter_domain)
-
-# BETTER: still not recommended
-from odoo.tools import safe_eval
-domain = safe_eval(self.filter_domain)
-
-# GOOD: use literal_eval
 from ast import literal_eval
 domain = literal_eval(self.filter_domain)
 ```
 
 ### Accessing Object Attributes
 
-Use `__getitem__` instead of `getattr()` for dynamic field access.
+Allowlist field names and use `record[field_name]` in the caller's environment. `getattr()` also exposes non-field attributes.
 
 ```python
-# BAD: unsafe, can access any attribute
-def _get_state_value(self, res_id, state_field):
-    record = self.sudo().browse(res_id)
-    return getattr(record, state_field, False)
-
-# GOOD: safer
-def _get_state_value(self, res_id, state_field):
-    record = self.sudo().browse(res_id)
-    return record[state_field]
+def _get_display_value(self, field_name):
+    self.ensure_one()
+    if field_name not in ('name', 'state'):
+        raise ValueError('Unsupported field')
+    self.check_access('read')
+    return self[field_name]
 ```
 
 ---
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/security.rst`
+- [Odoo 19 security](https://www.odoo.com/documentation/19.0/developer/reference/backend/security.html)
+- Odoo 19 source: `odoo/addons/base/models/ir_model.py`, `odoo/addons/base/models/ir_rule.py`, `odoo/service/model.py`, `odoo/orm/decorators.py`, `odoo/orm/environments.py`, `odoo/tools/misc.py`.

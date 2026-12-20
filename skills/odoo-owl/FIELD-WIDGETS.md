@@ -15,6 +15,10 @@ template conventions against local source before coding.
 
 ## Basic Widget Shape
 
+Start with the [Odoo 19 guide](../odoo-19.0/references/odoo-19-owl-guide.md) or [Odoo 20 guide](../odoo-20.0/references/odoo-20-owl-guide.md). `<field name="name" widget="label_field"/>` uses `fields`; `<widget name="…"/>` uses `view_widgets`.
+
+### Odoo 19 (OWL 2)
+
 ```javascript
 import { Component } from "@odoo/owl";
 import { registry } from "@web/core/registry";
@@ -32,7 +36,7 @@ export class LabelField extends Component {
     }
 
     get readonly() {
-        return this.props.readonly || !this.props.record.isEditable;
+        return this.props.readonly || !this.props.record.isInEdition;
     }
 
     onInput(event) {
@@ -46,21 +50,24 @@ export class LabelField extends Component {
 
 registry.category("fields").add("label_field", {
     component: LabelField,
-    supportedTypes: ["char", "text"],
-    extractProps: ({ attrs }) => ({
-        prefix: attrs.prefix,
+    supportedTypes: ["char"],
+    extractProps: ({ options }) => ({
+        prefix: options.prefix,
     }),
 });
 ```
 
-The exact props and registry API are version-sensitive. Do not copy this shape
-into an older Odoo version without checking its standard field widgets.
+### Odoo 20 (OWL 3)
+
+Import `Component, t, useProps` from `@odoo/owl`. Keep the getters, handler and field descriptor, but replace `static props` with this instance field:
+
+```js
+props = useProps({ ...standardFieldProps, prefix: t.string().optional() });
+```
 
 ## Template
 
-The following template uses the explicit `this` expression style used by
-current OWL examples. OWL 2 projects may expose component values differently;
-copy the expression context from a standard widget in the target source.
+This template uses explicit `this` for Odoo 20. In Odoo 19 use `readonly`, `props.prefix`, `value`, `onInput` and `props.name` without the prefix.
 
 ```xml
 <templates xml:space="preserve">

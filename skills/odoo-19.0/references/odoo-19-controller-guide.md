@@ -23,7 +23,7 @@ Controllers are created by inheriting from `odoo.http.Controller`:
 from odoo import http
 
 class MyController(http.Controller):
-    @http.route('/some_url', auth='public')
+    @http.route('/some_url', auth='public', methods=['GET'])
     def handler(self):
         return stuff()
 ```
@@ -43,7 +43,7 @@ class Extension(MyController):
 **Important**:
 
 - Always re-apply `@http.route()` decorator to keep route visible
-- Without decorator, method is "unpublished"
+- Do not rely on omitting the decorator to disable a route. The route builder can warn and reapply it.
 - Decorator arguments override previous ones
 
 ### Change Authentication
@@ -66,7 +66,7 @@ This changes `/some_url` from public to user (requires login).
 `@http.route()` defines routing for controller methods.
 
 ```python
-@http.route('/hello', auth='public', website=True)
+@http.route('/hello', auth='public', website=True, methods=['GET'])
 def hello(self):
     return "Hello World!"
 ```
@@ -76,31 +76,34 @@ def hello(self):
 | Parameter | Description                                    |
 | --------- | ---------------------------------------------- |
 | `route`   | Route path(s) (string or list)                 |
-| `auth`    | Authentication type (`public`, `user`, `none`) |
+| `auth`    | Authentication mode (`public`, `user`, `bearer`, `none`) |
 | `methods` | Allowed HTTP methods (`GET`, `POST`, etc.)     |
-| `type`    | Response type (`http`, `json`)                 |
+| `type`    | Use `http` or `jsonrpc` for ordinary controllers (`json` is deprecated). The external JSON-2 API uses a separate `json2` dispatcher without a JSON-RPC envelope. |
 | `website` | Boolean: bind to current website               |
-| `csrf`    | Boolean: CSRF protection (default: True)       |
+| `csrf`    | Enabled by default for unsafe `http` methods; disabled by default for `jsonrpc` |
+| `save_session` | Defaults to `False` for `bearer`, `True` otherwise |
 | `sitemap` | Boolean or sitemap config                      |
 
 ### Multiple Routes
 
 ```python
-@http.route(['/hello', '/bonjour'], auth='public')
+@http.route(['/hello', '/bonjour'], auth='public', methods=['GET'])
 def hello_bonjour(self):
     return "Hello or Bonjour!"
 ```
 
 ### HTTP Methods
 
-```python
-@http.route('/api/data', methods=['GET'], auth='user', type='json')
-def get_data(self):
-    return {'data': 'value'}
+For a plain JSON response to GET, use the HTTP dispatcher. For a JSON-RPC call, accept POST with a JSON-RPC envelope.
 
-@http.route('/api/data', methods=['POST'], auth='user', type='json')
-def post_data(self, **kwargs):
-    return {'result': 'created'}
+```python
+@http.route('/api/data', methods=['GET'], auth='user', type='http')
+def get_data(self):
+    return http.request.make_json_response({'data': 'value'})
+
+@http.route('/api/data', methods=['POST'], auth='user', type='jsonrpc')
+def post_data(self):
+    return {'data': 'value'}
 ```
 
 ---
@@ -111,38 +114,42 @@ def post_data(self, **kwargs):
 
 | Type      | Description                   |
 | --------- | ----------------------------- |
-| `public`  | No authentication required    |
-| `user`    | Requires active user session  |
-| `none`    | No authentication, no session |
-| `website` | Public with website support   |
+| `public`  | Uses the signed-in user or the shared Public user |
+| `user`    | Requires an authenticated non-public user; includes portal users |
+| `bearer`  | `Authorization: Bearer <token>` runs as the API key owner. Odoo 19 checks scope `rpc` and accepts global keys. |
+| `none`    | Can run without a database. No current user; a session may still exist. |
+
+`website=True` enables website handling independently of `auth`. Keep `auth='none'` handlers independent of the ORM.
+
+Without a bearer token, fallback requires an authenticated session and `Sec-Fetch-*` headers indicating a user-initiated document navigation from the same origin or no origin. A token conflicting with the session user is rejected. Token authentication disables session saving.
 
 ### Examples
 
 ```python
 # Public route
-@http.route('/page', auth='public')
+@http.route('/page', auth='public', methods=['GET'])
 def public_page(self):
     return "Everyone can see this"
 
 # User-only route
-@http.route('/my-account', auth='user')
+@http.route('/my-account', auth='user', methods=['GET'])
 def user_page(self):
     return "Only logged users can see this"
 
 # No authentication
-@http.route('/api/status', auth='none', type='json')
+@http.route('/api/status', auth='none', type='http', methods=['GET'])
 def status(self):
-    return {'status': 'ok'}
+    return http.request.make_json_response({'status': 'ok'})
 ```
 
 ### Current User
 
 ```python
-@http.route('/profile', auth='user')
+@http.route('/profile', auth='user', methods=['GET'])
 def profile(self):
     # Access current user
     user = http.request.env.user
-    return f"Hello, {user.name}"
+    return http.request.make_json_response({'name': user.name})
 ```
 
 ---
@@ -156,37 +163,24 @@ The request object is automatically set on `odoo.http.request` at the start of e
 | Property      | Description                          |
 | ------------- | ------------------------------------ |
 | `httprequest` | Original Werkzeug request            |
-| `env`         | Odoo environment for current request |
+| `env`         | Odoo environment for database-backed requests |
 | `db`          | Current database                     |
-| `uid`         | Current user id                      |
-| `context`     | Request context                      |
+| `env.uid`     | Current user ID |
+| `env.context` | Request context |
 | `session`     | Session                              |
-| `cr`          | Database cursor                      |
-| `lang`        | Current language                     |
+| `env.cr`      | Database cursor |
+| `env.lang`    | Language code or `None` |
 | `registry`    | Model registry                       |
 
-### Example
-
-```python
-@http.route('/info', auth='user')
-def info(self):
-    request = http.request
-    user = request.env.user
-    company = request.env.company
-    return f"{user.name} @ {company.name}"
-```
+Since 19.0, use `request.env.uid`, `request.env.context` and `request.env.cr` instead of the deprecated `request.uid`, `request.context` and `request.cr`. Use `request.env.lang` for the code. On frontend routes, `http_routing` can set `request.lang` to a `LangData` mapping with attributes such as `.code`, not a `res.lang` recordset.
 
 ### Session
 
 ```python
-@http.route('/set-value', auth='public', methods=['POST'])
-def set_value(self, key, value):
-    http.request.session[key] = value
+@http.route('/my/dismiss-tip', type='http', auth='user', methods=['POST'])
+def dismiss_tip(self):
+    http.request.session['my_module_tip_dismissed'] = True
     return "OK"
-
-@http.route('/get-value', auth='public')
-def get_value(self, key):
-    return http.request.session.get(key, 'not set')
 ```
 
 ---
@@ -195,41 +189,34 @@ def get_value(self, key):
 
 ### HTTP Response
 
-Return string for HTML, dict for JSON:
+Return a string for static HTML or a response object for HTTP. Render dynamic HTML with QWeb and escaped `t-out` values.
 
 ```python
 # HTML response
-@http.route('/html', auth='public', type='http')
+@http.route('/html', auth='public', type='http', methods=['GET'])
 def html_response(self):
     return "<h1>Hello</h1>"
-
-# JSON response
-@http.route('/json', auth='public', type='json')
-def json_response(self):
-    return {'key': 'value'}
 ```
 
 ### Redirect
 
 ```python
-from odoo.http import redirect
-
-@http.route('/old-url', auth='public')
+@http.route('/old-url', auth='public', methods=['GET'])
 def old_url(self):
-    return redirect('/new-url')
+    return http.request.redirect('/new-url')
 ```
 
 ### File Response
 
 ```python
-@http.route('/download', auth='user')
+@http.route('/download', auth='user', methods=['GET'])
 def download_file(self):
     file_content = b'file data'
     headers = [
         ('Content-Type', 'application/pdf'),
         ('Content-Disposition', 'attachment; filename="file.pdf"'),
     ]
-    return request.make_response(
+    return http.request.make_response(
         file_content,
         headers
     )
@@ -239,30 +226,26 @@ def download_file(self):
 
 ## JSON-RPC
 
-### JSON Controller
+### JSON-RPC Controller
+
+Send `application/json` with a JSON-RPC 2.0 body and named `params`. The dispatcher wraps the return value in `result`. Keep the model, domain and returned fields under server control.
 
 ```python
-@http.route('/api/search', auth='user', type='json', methods=['POST'])
-def json_search(self, model, domain, fields=None):
-    Model = http.request.env[model]
-    records = Model.search(domain)
-    if fields:
-        records = records.read(fields)
-    else:
-        records = records.read()
-    return {'result': records}
+@http.route('/my/contact', auth='user', type='jsonrpc', methods=['POST'])
+def my_contact(self):
+    partner = http.request.env.user.partner_id
+    return {'name': partner.name}
 ```
 
 ### Call from JavaScript
 
 ```javascript
-rpc("/api/search", {
-  model: "res.partner",
-  domain: [["is_company", "=", true]],
-  fields: ["name", "email"],
-}).then(function (result) {
-  console.log(result);
-});
+import { rpc } from "@web/core/network/rpc";
+
+async function getContactName() {
+    const contact = await rpc("/my/contact", {});
+    return contact.name;
+}
 ```
 
 ---
@@ -273,7 +256,7 @@ rpc("/api/search", {
 
 ```python
 class WebsiteController(http.Controller):
-    @http.route('/my-page', auth='public', website=True)
+    @http.route('/my-page', auth='public', website=True, methods=['GET'])
     def my_page(self):
         return http.request.render('my_module.my_page_template', {
             'title': 'My Page',
@@ -314,31 +297,24 @@ def good(self):
 
 ### Use Proper Authentication
 
-```python
-# BAD: public for sensitive data
-@http.route('/sensitive', auth='public')
-def sensitive(self):
-    return secret_data()
-
-# GOOD: user authentication
-@http.route('/sensitive', auth='user')
-def sensitive(self):
-    return secret_data()
-```
+`auth='user'` alone does not authorize access to sensitive records. Use the caller's ORM environment and enforce ownership, company and operation checks before returning data.
 
 ### CSRF Protection
 
-CSRF is enabled by default for POST. Disable with caution:
+HTTP checks CSRF by default except for GET, HEAD, OPTIONS and TRACE. Keep those methods read-only. For the session example above, submit a QWeb form with the session token:
 
-```python
-@http.route('/webhook', auth='public', methods=['POST'], csrf=False)
-def webhook(self):
-    # External webhook, no CSRF token
-    return "OK"
+```xml
+<form action="/my/dismiss-tip" method="post">
+    <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()"/>
+    <button type="submit">Dismiss</button>
+</form>
 ```
+
+JSON-RPC POST does not perform the HTTP form token check. Prefer protected HTTP forms for browser mutations. For external webhooks, verify the sender's signature and reject replays before processing any data.
 
 ---
 
 ## References
 
-- Source: Odoo 19 documentation `/doc/developer/reference/backend/http.rst`
+- [Odoo 19 HTTP controllers](https://www.odoo.com/documentation/19.0/developer/reference/backend/http.html)
+- Odoo 19 source: `odoo/http.py`, `odoo/addons/base/models/ir_http.py`, `odoo/addons/base/models/res_users.py`, `addons/http_routing/models/ir_http.py`, `odoo/addons/base/models/res_lang.py`, `addons/web/static/src/core/network/rpc.js`.

@@ -5,7 +5,7 @@ description: Odoo 20 development knowledge base covering actions, controllers, d
 
 # Odoo 20 Skill - Master Index
 
-Master index for all Odoo 20 development guides. Read the appropriate guide from `references/` based on your task.
+Use this pack for Odoo 20.0. Read the guide in `references/` for the task. When porting from 19.0, check the OWL 3, `ir.access`, report engine and test changes before reusing examples.
 
 ## Quick Reference
 
@@ -65,9 +65,9 @@ and the target checkout take precedence over this reference pack.
 
 The guide taxonomy follows these Odoo 20 source areas:
 
-- `odoo/models.py` - ORM implementation
-- `odoo/fields.py` - Field types
-- `odoo/api.py` - Decorators
+- `odoo/orm/models.py` - ORM implementation
+- `odoo/orm/fields*.py` - Field types
+- `odoo/orm/decorators.py` - Decorators exported through `odoo.api`
 - `odoo/http/` - HTTP layer internals; use public `odoo.http` APIs in addons
 - `odoo/exceptions.py` - Exception types
 - `odoo/tools/translate.py` - Translation system
@@ -82,4 +82,4 @@ For website and portal work, also compose this skill with `odoo-website`,
 ## External Documentation
 
 - [Odoo 20 Official Documentation](https://github.com/odoo/documentation/tree/20.0)
-- [Odoo 20 Developer Reference](https://github.com/odoo/documentation/blob/20.0/developer/reference/orm.rst)
+- [Odoo 20 ORM reference](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html)

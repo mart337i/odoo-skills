@@ -1,6 +1,6 @@
 # OWL 3 State And Lifecycle
 
-Verify target OWL version before applying OWL 3 APIs.
+Read the [Odoo 20 guide](../odoo-20.0/references/odoo-20-owl-guide.md) first for OWL 3 addons. [Odoo 19 (OWL 2)](../odoo-19.0/references/odoo-19-owl-guide.md) uses `useState`/`reactive`, getters, `useEffect(effect, computeDependencies)` and `onError`, without signals or scopes.
 
 ## Reactivity Model
 
@@ -76,7 +76,7 @@ class C extends Component {
   state = proxy({ value: 0 });
 
   setup() {
-    useEffect(() => this.state.value);
+    useEffect(() => { console.log(this.state.value); });
   }
 }
 ```
@@ -84,8 +84,8 @@ class C extends Component {
 Not allowed:
 
 ```js
-async willStart() {
-  this.state = proxy({ value: 0 });
+onClick() {
+  useEffect(() => { console.log(this.state.value); });
 }
 ```
 
@@ -103,25 +103,30 @@ Use `onWillDestroy` for cleanup that must always run. Use `onWillUnmount` for DO
 
 ## Async Cancellation
 
-Use the provided `abortSignal` in `onWillStart` and other async hooks when possible.
+OWL 3 passes a scope to `onWillStart`. Pass `scope.abortSignal` to cancellable APIs. Await `scope.run` **before** writing state: it guards the returned promise, not writes inside the callback.
 
 ```js
-onWillStart(async ({ abortSignal }) => {
-  const response = await fetch("/api/data", { signal: abortSignal });
-  this.data = await response.json();
-});
+data = signal(null);
+
+setup() {
+  onWillStart(async (scope) => {
+    const data = await scope.run(async () => {
+      const response = await fetch("/api/data", { signal: scope.abortSignal });
+      return response.json();
+    });
+    this.data.set(data);
+  });
+}
 ```
 
-For APIs that do not accept `AbortSignal`, use `scope.until(promise)` or `abortSignal.throwIfAborted()` between awaits.
-
-Never write async results into a destroyed component. Scope cancellation exists to prevent stale writes.
+For separate awaits, guard each one or call `scope.abortSignal.throwIfAborted()` before writes. Lifetime checks do not order overlapping requests. In OWL 2, `onWillStart` receives no arguments; check `status(this)` or invalidate pending work in `onWillDestroy`.
 
 ## Refs
 
-In OWL 3, refs are signal-based.
+In OWL 3, refs are signal-based. In OWL 2, pair `this.input = useRef("input")` with `<input t-ref="input"/>` and read `this.input.el`.
 
 ```js
-inputRef = signal(null);
+inputRef = signal.ref();
 
 focusInput() {
   this.inputRef()?.focus();

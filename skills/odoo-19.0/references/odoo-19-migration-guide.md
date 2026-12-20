@@ -8,7 +8,7 @@ Guide for migrating modules from Odoo 17/18 to Odoo 19.
 - [Migration Scripts](#migration-scripts)
 - [Module Hooks](#module-hooks)
 - [Common Migrations](#common-migrations)
-- [Testing](#testing)
+- [Testing](#testing-migrations)
 
 ---
 
@@ -36,20 +36,20 @@ Guide for migrating modules from Odoo 17/18 to Odoo 19.
 
 | Area | Change |
 |------|--------|
-| **List view** | Use `<list>` instead of `<tree>` |
-| **Dynamic attributes** | Use direct attributes instead of `attrs` |
-| **Delete validation** | Use `@api.ondelete` instead of overriding `unlink()` |
-| **Field aggregation** | Use `aggregator=` instead of `group_operator=` |
-| **SQL queries** | Use `odoo.tools.SQL` class |
-| **Batch create** | Use list of dicts instead of single dict |
+| Domains | Replace deprecated `odoo.osv.expression` helpers with `from odoo.fields import Domain`. |
+| ORM | Replace `_sql_constraints` with `models.Constraint`. For deprecated `read_group`, use `_read_group` for tuples or `formatted_read_group` for dictionaries. |
+| Privileges | Create or reuse a `res.groups.privilege` with the old `category_id`. Point `res.groups.privilege_id` to the privilege XML ID, not the category. |
+| Groups | Rename `groups_id` to `group_ids` on views, menus, actions and reports. On users, write direct assignments to `group_ids`; check effective membership with `has_group()` or `all_group_ids`. |
+| Precision | Rename `Product Unit of Measure` to `Product Unit` in `digits=`, `precision_get()` and QWeb `t-options` (`decimal_precision`). An unknown name silently falls back to 2 decimals. |
 
-### Odoo 18 Key Changes
+### Earlier Changes to Check
 
-| Area | Change |
-|------|--------|
-| **Views** | Use `<list>` instead of `<tree>` |
-| **attrs** | Deprecated, use direct attributes |
-| **ondelete** | New `@api.ondelete` decorator |
+| Since | Change |
+|-------|--------|
+| 12.0 | `@api.model_create_multi` passes a list of dicts to `create` overrides. Callers can still pass a single dict. |
+| 15.0 | Use `@api.ondelete(at_uninstall=False)` for business checks that block deletion. |
+| 17.0 | XML view `attrs` and `states` were removed. Use direct expressions. For necessary raw SQL, use `odoo.tools.SQL`. |
+| 18.0 | Replace `<tree>` with `<list>` and `group_operator=` with `aggregator=`. Preserve existing XML IDs. |
 
 ---
 
@@ -102,20 +102,20 @@ def migrate(cr, version):
 **Odoo 18+**:
 
 ```xml
-<list string="Records">
+<list>
     <field name="name"/>
 </list>
 ```
 
-### attrs to Direct Attributes
+### XML attrs and states to Direct Attributes
 
-**Odoo 17 and earlier**:
+**Odoo 16 and earlier**:
 
 ```xml
 <field name="state" attrs="{'invisible': [('state', '!=', 'draft')]}"/>
 ```
 
-**Odoo 18+**:
+**Odoo 17+**:
 
 ```xml
 <field name="state" invisible="state != 'draft'"/>
@@ -123,7 +123,7 @@ def migrate(cr, version):
 
 ### Delete Validation
 
-**Odoo 17 and earlier**:
+**Odoo 14 and earlier**:
 
 ```python
 def unlink(self):
@@ -133,7 +133,7 @@ def unlink(self):
     return super().unlink()
 ```
 
-**Odoo 18+**:
+**Odoo 15+**:
 
 ```python
 @api.ondelete(at_uninstall=False)
@@ -182,19 +182,25 @@ def post_init_hook(env):
 
 ```python
 def uninstall_hook(env):
-    """Called after module uninstallation"""
+    """Called before module data is removed"""
     # Clean up custom tables, files, etc.
     pass
 ```
 
 ### Register Hooks in Manifest
 
+Define the hooks in the addon's `__init__.py` or export them there from `hooks.py`.
+The loader looks up each bare name on the addon package.
+
 ```python
+# __init__.py
+from .hooks import pre_init_hook, post_init_hook, uninstall_hook
+
+# __manifest__.py
 {
-    ...
-    'pre_init_hook': 'my_module.pre_init_hook',
-    'post_init_hook': 'my_module.post_init_hook',
-    'uninstall_hook': 'my_module.uninstall_hook',
+    'pre_init_hook': 'pre_init_hook',
+    'post_init_hook': 'post_init_hook',
+    'uninstall_hook': 'uninstall_hook',
 }
 ```
 
@@ -205,11 +211,7 @@ def uninstall_hook(env):
 - [ ] Review Odoo 19 changelog
 - [ ] Update `__manifest__.py` version
 - [ ] Update dependencies
-- [ ] Rename `<tree>` to `<list>`
-- [ ] Replace `attrs` with direct attributes
-- [ ] Replace `unlink()` override with `@api.ondelete`
-- [ ] Update field aggregators
-- [ ] Update SQL queries to use `odoo.tools.SQL`
+- [ ] Apply [key changes](#key-changes) for each version crossed
 - [ ] Run migration scripts
 - [ ] Test all functionality
 - [ ] Update documentation
@@ -240,5 +242,5 @@ class TestMigration(TransactionCase):
 
 ## References
 
-- Odoo 19 changelog
-- Odoo 18 changelog
+- [Odoo 19 ORM changelog](https://www.odoo.com/documentation/19.0/developer/reference/backend/orm/changelog.html) and [OCA 19.0 guide](https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-19.0)
+- Odoo 19 source: [decorators](https://github.com/odoo/odoo/blob/19.0/odoo/orm/decorators.py), [hook lookup](https://github.com/odoo/odoo/blob/19.0/odoo/modules/loading.py), [precision data](https://github.com/odoo/odoo/blob/19.0/addons/uom/data/uom_data.xml)

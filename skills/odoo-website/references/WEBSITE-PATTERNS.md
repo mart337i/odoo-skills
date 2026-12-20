@@ -6,24 +6,30 @@ Before adding a route, inspect the nearest standard controller and answer:
 
 1. Which module owns the business flow?
 2. Is the route public, portal, or internal?
-3. Should it use `http` or `json` request handling?
+3. Does it need `type='http'` for pages, forms or plain JSON GET (`request.make_json_response`), or JSON-RPC POST (`type='json'` on 17/18, `type='jsonrpc'` on 19/20)?
 4. Which recordset and ownership checks protect the requested resource?
 5. Which template, asset bundle, and translation conventions already exist?
 
-Prefer extending a standard controller or calling a model method over duplicating business logic in a controller.
+Prefer extending a standard controller or calling a model method over duplicating business logic in a controller. `website=True` is independent of authentication. Keep the default CSRF protection on HTTP form submissions; JSON-RPC has no form token check by default.
 
 ## Public Page
 
+This example assumes `website_sale`. Use the shop domain for the current site (`request.website` on 19, `request.env.website` on 20) and require publication even for signed-in staff.
+
 ```python
 from odoo import http
+from odoo.fields import Domain
 from odoo.http import request
 
 
 class CatalogController(http.Controller):
-    @http.route('/catalog', type='http', auth='public', website=True)
+    @http.route('/catalog', type='http', auth='public', website=True, methods=['GET'])
     def catalog(self, **kwargs):
+        website = request.env.website  # Odoo 20; use request.website on 19
+        if not website.has_ecommerce_access():
+            return request.redirect('/web/login?redirect=/catalog')
         products = request.env['product.template'].search(
-            [('website_published', '=', True)],
+            website.sale_product_domain() & Domain('is_published', '=', True),
             limit=20,
         )
         return request.render('my_module.catalog_page', {
@@ -38,9 +44,15 @@ Public routes must only expose records intentionally made public. Do not accept 
 Use the portal user's access and ownership model as the source of truth. A typical flow is:
 
 ```python
-record = request.env['my.record'].browse(record_id).exists()
-if not record or not record._can_be_seen_by_portal_user():
-    raise werkzeug.exceptions.NotFound()
+from werkzeug.exceptions import NotFound
+
+# Inside an auth='user' route with an <int:record_id> parameter.
+record = request.env['my.record'].search([
+    ('id', '=', record_id),
+    ('partner_id', '=', request.env.user.partner_id.id),
+], limit=1)
+if not record:
+    raise NotFound()
 ```
 
 The exact helper, token flow, and exception should follow the detected Odoo version and nearby standard portal controllers. Do not rely on an ID being difficult to guess.

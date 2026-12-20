@@ -2,8 +2,9 @@
 
 ## Route Boundary
 
-- Is the route `public`, `user`, or `none` intentionally?
-- Is the request type (`http` or `json`) appropriate?
+- Is `auth` intentional? `public` can run as the shared Public user, `user` includes portal users, and `none` provides no current user and can run without a database. `website=True` is separate.
+- For `bearer` where supported, have you checked token ownership, scope and session fallback? In 19/20, `save_session` defaults to `False` for bearer routes; fallback requires an authenticated session and interactive `Sec-Fetch-*` headers. Odoo 19 checks `rpc`; Odoo 20 requires an explicit `bearer_scope`.
+- For plain JSON over GET, does `type='http'` return `request.make_json_response(...)`? For JSON-RPC POST, use `type='json'` on 17/18 and `type='jsonrpc'` on 19/20.
 - Are methods and route parameters constrained?
 - Are authentication failures and missing records indistinguishable where enumeration matters?
 - Are redirects restricted to safe local destinations?
@@ -33,7 +34,7 @@
 
 ## Browser Boundary
 
-- Are state-changing actions protected against CSRF where applicable?
+- Are GETs read-only? Unsafe HTTP methods have CSRF checks by default; JSON-RPC does not. Keep form tokens for browser mutations and verify signatures and replay protection for external webhooks.
 - Are cookies, tokens, and sensitive values kept out of URLs and logs?
 - Are DOM insertion, `innerHTML`, and unsafe client-side URL uses reviewed?
 - Are security controls tested with anonymous, portal, internal, and cross-company users?

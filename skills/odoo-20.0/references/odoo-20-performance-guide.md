@@ -26,12 +26,12 @@ Odoo provides an integrated profiling tool to record SQL queries and stack trace
 Options:
 
 - **Record sql** - Saves all SQL queries with stack trace
-- **Record traces** - Saves stack trace periodically (default: 10ms interval)
+- **Record traces** - Samples the stack periodically (`PeriodicCollector` defaults to 1 ms)
 
 ### Enable from Python Code
 
 ```python
-from odoo.tools.profiler import Profiler
+from odoo.tools.profiler import ExecutionContext, PeriodicCollector, Profiler
 
 # Basic profiling
 with Profiler():
@@ -53,7 +53,6 @@ with self.profile():
 | SQL collector      | `sql`          | Saves SQL queries with stack trace               |
 | Periodic collector | `traces_async` | Saves stack trace periodically (separate thread) |
 | QWeb collector     | `qweb`         | Saves QWeb directive execution                   |
-| Sync collector     | `traces_sync`  | Saves every function call/return (high overhead) |
 
 ### Execution Context
 
@@ -89,18 +88,19 @@ def _compute_count(self):
         record.count = other_model.search_count(domain)
 ```
 
-**GOOD**: Use Odoo 20 grouped reads (1 query)
+**GOOD**: Group counts by the Many2one `related_id` in one batch
 
 ```python
 def _compute_count(self):
+    other_model = self.env['other.model']
     domain = [('related_id', 'in', self.ids)]
     counts_data = other_model._read_group(domain, ['related_id'], ['__count'])
     mapped_data = {related.id: count for related, count in counts_data}
     for record in self:
-        record.count = mapped_data.get(record.id, 0)
+        record.count = mapped_data.get(record._origin.id, 0)  # persisted rows, including during onchange
 ```
 
-Odoo 20 `read_group()` and `_read_group()` use the final backend signature `domain, groupby, aggregates, having, offset, limit, order` and return tuples. Use `formatted_read_group` only when web-style dictionaries are required.
+Both methods return tuples. `_read_group()` keeps Many2one group keys as recordsets; Odoo 20's public `read_group()` converts them to IDs. Use `formatted_read_group()` for web-style dictionaries.
 
 ### Batch Creates
 
@@ -125,7 +125,7 @@ records = model.create(create_values)
 ```python
 for record_id in record_ids:
     record = model.browse(record_id)
-    record.foo  # One query per record
+    record.foo  # Risks a separate fetch per record
 ```
 
 **GOOD**: Browse all together
@@ -133,14 +133,17 @@ for record_id in record_ids:
 ```python
 records = model.browse(record_ids)
 for record in records:
-    record.foo  # One query for entire recordset
+    record.foo  # Shares the batch's prefetch set
 ```
 
-### Disable Prefetching (when needed)
+### Set the Prefetch IDs
+
+`with_prefetch(ids)` shares a prefetch set across individual lookups. With no argument, it resets the set to the current recordset's IDs. Cache state and batch size affect query counts.
 
 ```python
-for values in values_list:
-    message = self.browse(values['id']).with_prefetch(self.ids)
+for record_id in record_ids:
+    record = model.browse(record_id).with_prefetch(record_ids)
+    record.foo
 ```
 
 ---
@@ -243,7 +246,7 @@ Occurs when you:
 
 **Detection**: Use `--log-sql` CLI parameter or profiler
 
-**Solution**: Fetch related data in one query using:
+**Solution**: Batch reads or aggregations using:
 
 - `_read_group()`
 - `search_fetch()`
@@ -278,7 +281,7 @@ Missing dependencies cause recomputation at wrong time.
 @api.depends('partner_id')
 def _compute_email(self):
     for record in self:
-        record.email = record.partner_id.email  # N queries!
+        record.email = record.partner_id.email  # Misses edits to the partner's email
 ```
 
 **GOOD**: Include dotted path
@@ -287,7 +290,7 @@ def _compute_email(self):
 @api.depends('partner_id.email')
 def _compute_email(self):
     for record in self:
-        record.email = record.partner_id.email  # 1 query for all
+        record.email = record.partner_id.email  # Also recomputes when the email changes
 ```
 
 ### Context Pollution
@@ -306,16 +309,13 @@ records.with_context(lang='fr').with_context(active_test=False).with_context(...
 records.with_context(lang='fr', active_test=False)
 ```
 
-### Unnecessary invalidate_cache
+### Unnecessary Cache Invalidation
 
-Calling `invalidate_cache()` too frequently defeats the purpose of caching.
+Normal ORM writes maintain the cache. If direct SQL must update `state` on an authorized recordset:
 
-**Solution**: Only invalidate fields that actually changed
-
-```python
-# GOOD: Invalidate only changed fields
-records.invalidate_recordset(['field1', 'field2'])
-```
+1. Flush pending values with `records.flush_recordset(['state'])`. Include any other fields the query reads or writes.
+2. Limit the parameterized `UPDATE` to those records. Use `RETURNING id` to collect the changed IDs.
+3. On `changed = records.browse(changed_ids)`, call `changed.invalidate_recordset(['state'])`, then `changed.modified(['state'])` to schedule dependent recomputations.
 
 ---
 
@@ -355,4 +355,4 @@ with self.profile():
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/performance.rst`
+- [Odoo 20 performance](https://www.odoo.com/documentation/20.0/developer/reference/backend/performance.html) · `odoo/tools/profiler.py`, `odoo/orm/models.py`

@@ -13,7 +13,6 @@ Guide for using `@api` decorators in Odoo 20: computed fields, validation, oncha
 - [@api.model_create_multi](#apimodel_create_multi)
 - [@api.autovacuum](#apiautovacuum)
 - [@api.private](#apiprivate)
-- [@api.returns](#apireturns)
 
 ---
 
@@ -117,15 +116,19 @@ def _set_document(self):
 
 ## @api.constrains
 
-For validation. Called on create and write.
+Validates records during `create()` and `write()` when a declared field is supplied. This is not a pre-write hook.
 
 ### Basic Usage
 
 ```python
+from odoo.exceptions import ValidationError
+from odoo.tools.mail import single_email_re
+
 @api.constrains('email')
 def _check_email(self):
     for record in self:
-        if not tools.email_validation(record.email):
+        # Application policy: one bare address, without a display name.
+        if record.email and not single_email_re.fullmatch(record.email):
             raise ValidationError("Invalid email")
 ```
 
@@ -149,11 +152,12 @@ Unlike `@api.depends`, **cannot use dotted paths**:
 def _check_email(self):
     pass
 
-# GOOD: use simple field name
+# Checks partner assignment, not later edits to the partner's email
 @api.constrains('partner_id')
-def _check_email(self):
+def _check_partner_email(self):
     for record in self:
-        if not tools.email_validation(record.partner_id.email):
+        email = record.partner_id.email
+        if email and not single_email_re.fullmatch(email):
             raise ValidationError("Invalid email")
 ```
 
@@ -161,7 +165,7 @@ def _check_email(self):
 
 ## @api.ondelete
 
-For delete validation (Odoo 18+).
+For delete validation (available since Odoo 15).
 
 ```python
 @api.ondelete(at_uninstall=False)
@@ -290,20 +294,19 @@ def create(self, vals_list):
 
 ### Why Use It?
 
-Odoo 17+ creates records in batches by default. This decorator ensures proper handling.
+Available since Odoo 12. Callers can pass a dictionary or a list of dictionaries; the `create()` override receives a list.
 
 ---
 
 ## @api.autovacuum
 
-For methods to run by cron vacuuem.
+Run periodic cleanup through the autovacuum cron job.
 
 ```python
 @api.autovacuum
 def _gc_entries(self):
-    # Clean old records
-    domain = [('create_date', '<', date.today() - timedelta(days=90)])
-    self.search(domain).unlink()
+    cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=90)
+    self.search([('create_date', '<', cutoff)]).unlink()
 ```
 
 ---
@@ -330,9 +333,7 @@ Need to define method behavior?
 
 ## @api.private
 
-Odoo 20 documents `@api.private` as a method decorator for preventing RPC
-dispatch. Verify its exact use in the target source and keep the underscore
-convention on internal helpers for readability.
+RPC dispatch rejects methods prefixed with `_`. Use that prefix for new helpers. Use `@api.private` to block RPC calls to an existing public or ORM method without renaming it.
 
 ### Usage
 
@@ -343,71 +344,20 @@ class MyModel(models.Model):
     _name = 'my.model'
 
     @api.private
-    def _internal_computation(self):
-        """This method cannot be called via XML-RPC/JSON-RPC."""
+    def internal_computation(self):
         return self._do_heavy_work()
 
-    def public_action(self):
-        """This method CAN be called via RPC."""
-        return self._internal_computation()
+    def _do_heavy_work(self):
+        ...
 ```
 
-### When to Use
-
-- Methods that should only be called internally (not via API/button)
-- Use it where explicit RPC-dispatch protection is required by the code path
-- Keep authorization checks in public methods; this decorator is not an access-control replacement
-
-### @api.private vs Underscore Convention
-
-```python
-# Convention: underscore prefix = private (but NOT enforced by ORM)
-def _do_stuff(self):  # Cannot be called from action buttons, but still convention-based
-    pass
-
-# Odoo 20: @api.private can make the dispatch boundary explicit
-@api.private
-def compute_sensitive_data(self):  # Name doesn't need underscore
-    pass
-```
+Public callers still need authorization checks.
 
 ---
 
 ## Deprecated API Helpers
 
-`api.deprecated` is no longer exported from `odoo.api` in Odoo 20. Replace `api.deprecated(...)` usages after checking the target source for the supported replacement utility or remove the decorator when it only documented an already-complete migration.
-
----
-
-## @api.returns
-
-**Purpose**: Specify the return model of a method for API compatibility.
-
-```python
-from odoo import api, models
-
-class SaleOrder(models.Model):
-    _name = 'sale.order'
-
-    @api.returns('res.partner')
-    def get_partner(self):
-        """Returns partner record(s)"""
-        return self.mapped('partner_id')
-
-    @api.returns('self')
-    def copy(self, default=None):
-        """Returns new record(s) of same model"""
-        return super().copy(default)
-```
-
-**Common usage in Odoo base**:
-```python
-# Many methods use @api.returns
-@api.returns('mail.message', lambda value: value.id)
-def message_post(self, ...):
-    # Post a message, return the message
-    return message
-```
+Odoo 20 no longer exports `api.deprecated`. Import `deprecated` from `odoo.tools.func` instead.
 
 ---
 
@@ -461,4 +411,4 @@ def _onchange_partner_id(self):
 
 ## References
 
-- Source: Odoo 20 documentation `/doc/developer/reference/backend/orm.rst`
+- [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html) · `odoo/api/__init__.py`, `odoo/orm/decorators.py`

@@ -19,7 +19,7 @@ Guide for building OWL (Owl Web Library) components in Odoo 20.
 
 OWL is a JavaScript framework for building web UI components in Odoo.
 
-Odoo 20 uses OWL 3. Code copied from Odoo 16-19 often needs active migration before it can run correctly.
+Odoo 20 uses **OWL 3**. Check `addons/web/static/lib/owl/owl.js` and `addons/web/static/src/owl2/owl3_compatibility_layer.js` in the target checkout. The bundle exposes legacy `props`, `plugin` and `status` names; standalone OWL 3 beta.3 does not. Use `useProps`, `usePlugin` and scope APIs for new code.
 
 ### Odoo 20 Web Client Notes
 
@@ -45,26 +45,31 @@ Odoo 20 uses OWL 3. Code copied from Odoo 16-19 often needs active migration bef
 ### Basic Component
 
 ```javascript
-import { Component, t, useProps } from "@odoo/owl";
+import { Component, signal, t, useProps } from "@odoo/owl";
+import { _t } from "@web/core/l10n/translation";
+import { standardWidgetProps } from "@web/views/widgets/standard_widget_props";
 
 export class MyComponent extends Component {
   static template = "my_module.MyComponent";
   props = useProps({
+    ...standardWidgetProps,
     value: t.string().optional(),
   });
-
-  setup() {
-    // Component setup
-  }
+  message = signal(_t("Welcome"));
 }
 ```
 
-### Register Component
+### Register a View Widget
+
+In the same module, register a descriptor. The view passes `record` and `readonly` and calls the descriptor's `extractProps` with the parsed widget info.
 
 ```javascript
 import { registry } from "@web/core/registry";
 
-registry.category("actions").add("my_component", MyComponent);
+registry.category("view_widgets").add("my_component", {
+  component: MyComponent,
+  extractProps: ({ options }) => ({ value: options.value }),
+});
 ```
 
 ### Use in View
@@ -77,21 +82,21 @@ registry.category("actions").add("my_component", MyComponent);
 
 ## Hooks
 
-OWL 3 rejects static `props` and `defaultProps` through Odoo's compatibility layer. Declare props with `useProps(...)`. OWL 2-style `useEffect(effect, deps)` is also invalid; migrate to OWL 3 signal-based `useEffect` or use `useLayoutEffect` temporarily when following Odoo's compatibility-layer migration path.
+Odoo's compatibility layer rejects static `props` and `defaultProps`. Use `useProps` with `.optional()` or `.optional(defaultValue)`. `useEffect` tracks reactive reads; `useLayoutEffect` with a dependency function is a migration shim.
 
 ### Setup Hook
 
-Called when component is created:
+Declare refs in class fields. Register lifecycle callbacks in `setup()` so OWL can bind method references to the component. Pair this ref with `<input t-ref="this.input"/>`:
 
 ```javascript
-setup() {
-    // Initialize state
-    this.state = useState({ count: 0 });
+import { onMounted, onWillDestroy, onWillStart, onWillUnmount, signal } from "@odoo/owl";
+```
 
-    // Call services
-    this.rpc = useService("rpc");
-    this.orm = useService("orm");
-    this.action = useService("action");
+```javascript
+input = signal.ref();
+
+setup() {
+    onMounted(() => this.input()?.focus());
 }
 ```
 
@@ -102,123 +107,104 @@ setup() {
 | `setup()`         | Component creation    |
 | `onWillStart()`   | Before render (async) |
 | `onMounted()`     | After render          |
-| `onWillUnmount()` | Before destroy        |
+| `onWillUnmount()` | Before DOM removal    |
+| `onWillDestroy()` | Even if never mounted |
 | `onWillPatch()`   | Before update         |
 | `onPatched()`     | After update          |
 
-### Example
-
-```javascript
-setup() {
-    onWillStart(this.onWillStart);
-    onMounted(this.onMounted);
-    onWillUnmount(this.onWillUnmount);
-}
-
-async onWillStart() {
-    // Load data before render
-}
-
-onMounted() {
-    // After render
-}
-
-onWillUnmount() {
-    // Cleanup
-}
-```
+`onWillStart` receives the scope. Await `scope.run` before writing results (see [Data Loading Component](#data-loading-component)). Use `onWillDestroy` for cleanup that must run even before mount.
 
 ---
 
 ## Services
 
-Odoo 20 is moving frontend infrastructure from services toward OWL plugins and resources. `useService("orm")`, `useService("action")`, and other compatibility service calls still exist for many surfaces, but imports ending in `_service.js` are migration-risk patterns. For converted code, prefer the plugin-aware API exposed by the target source.
+The web client provides these plugins. Compatibility adapters such as `useService("orm")` and `useService("action")` still exist. Prefer the native plugins in new code.
 
-Direct reads of `env.debug` and `env.isSmall` are not Odoo 20-safe. Use `usePlugin(DebugModePlugin)` or global `odoo.debug` for debug state, and `useService("ui").isSmall`, `env.services.ui.isSmall`, or `UIPlugin` signals for viewport state. Do not rely on `Component.env` being initialized globally by the webclient.
+For debug and viewport state, use `usePlugin(DebugModePlugin).isActive()` and the `isSmall` signal on `usePlugin(UIPlugin)` rather than `env.debug` or `env.isSmall`.
 
-### Common Services
+### Web Client Plugins
 
-| Service        | Description         |
-| -------------- | ------------------- |
-| `orm`          | Database operations |
-| `rpc`          | RPC calls           |
-| `action`       | Execute actions     |
-| `dialog`       | Show dialogs        |
-| `notification` | Show notifications  |
-| `router`       | Navigation          |
-| `user`         | Current user        |
-| `company`      | Current company     |
-
-### Use Service
+```javascript
+import { usePlugin } from "@odoo/owl";
+import { ORM } from "@web/core/orm_plugin";
+import { ActionPlugin } from "@web/webclient/actions/action_plugin";
+import { DialogPlugin } from "@web/core/dialog/dialog_plugin";
+import { NotificationPlugin } from "@web/core/notifications/notification_plugin";
+```
 
 ```javascript
 setup() {
-    this.orm = useService("orm");
-    this.rpc = useService("rpc");
-    this.action = useService("action");
-    this.dialog = useService("dialog");
-    this.notification = useService("notification");
+    this.orm = usePlugin(ORM);
+    this.action = usePlugin(ActionPlugin);
+    this.dialog = usePlugin(DialogPlugin);
+    this.notification = usePlugin(NotificationPlugin);
 }
 ```
 
-### ORM Service
+`rpc`, `router`, `user` and `company` are not services. Import the router and user directly; read the current company from the user when needed.
 
 ```javascript
-// Search
-const records = await this.orm.search("my.model", [["active", "=", true]]);
+import { router } from "@web/core/browser/router";
+import { user } from "@web/core/user";
 
-// Read
-const data = await this.orm.read("my.model", ids, ["name", "value"]);
-
-// Create
-const id = await this.orm.create("my.model", { name: "Test" });
-
-// Write
-await this.orm.write("my.model", [id], { name: "Updated" });
-
-// Unlink
-await this.orm.unlink("my.model", [id]);
+const company = user.activeCompany;
 ```
 
-### RPC Service
+### ORM Plugin
 
 ```javascript
-// Call controller
-const result = await this.rpc("/my/controller", { param: "value" });
+// Component methods: search returns IDs; read and searchRead return records.
+async loadActive() {
+    const ids = await this.orm.search("my.model", [["active", "=", true]]);
+    return this.orm.read("my.model", ids, ["name", "value"]);
+}
+
+async editExample() {
+    const [id] = await this.orm.create("my.model", [{ name: "Test" }]);
+    await this.orm.write("my.model", [id], { name: "Updated" });
+    await this.orm.unlink("my.model", [id]);
+}
 ```
 
-### Action Service
+### Controller RPC
 
 ```javascript
-// Do action
-await this.action.doAction({
-  type: "ir.actions.act_window",
-  res_model: "my.model",
-  views: [
-    [false, "list"],
-    [false, "form"],
-  ],
-});
+import { rpc } from "@web/core/network/rpc";
+
+export function loadData() {
+    return rpc("/my/controller", { param: "value" });
+}
 ```
 
-### Dialog Service
+### Action Plugin
 
 ```javascript
-// Add dialog
-this.dialog.add(MyDialog, {
-    title: "My Dialog",
-    confirm: () => {...},
-});
+openRecords() {
+    return this.action.doAction({
+        type: "ir.actions.act_window",
+        res_model: "my.model",
+        views: [[false, "list"], [false, "form"]],
+    });
+}
 ```
 
-### Notification Service
+### Dialog Plugin
 
 ```javascript
-// Show notification
-this.notification.notify({
-  message: "Success!",
-  type: "success",
-});
+openDialog() {
+    this.dialog.add(MyDialog, {
+        title: _t("My Dialog"),
+        confirm: () => this.confirm(),
+    });
+}
+```
+
+### Notification Plugin
+
+```javascript
+notifySuccess() {
+    this.notification.add(_t("Success!"), { type: "success" });
+}
 ```
 
 ---
@@ -251,35 +237,27 @@ Use helpers from `@web/public/utils` where the public website layer exposes them
 
 ## State Management
 
-### useState
+### Signals and Computed State
 
 ```javascript
-setup() {
-    this.state = useState({
-        count: 0,
-        name: "",
-    });
-}
+import { computed, signal } from "@odoo/owl";
+```
+
+```javascript
+count = signal(0);
+double = computed(() => this.count() * 2);
 
 increment() {
-    this.state.count++;
+    this.count.set(this.count() + 1);
 }
 ```
 
-### useState in Template
+### Signals in Templates
 
 ```xml
-<div t-out="state.count"/>
-<button t-on-click="increment">+</button>
-```
-
-### Computed State
-
-```javascript
-setup() {
-    this.state = useState({count: 0});
-    this.double = computed(() => this.state.count * 2);
-}
+<div t-out="this.count()"/>
+<div t-out="this.double()"/>
+<button t-on-click="this.increment">+</button>
 ```
 
 ---
@@ -293,8 +271,8 @@ setup() {
 <templates xml:space="preserve">
     <t t-name="my_module.MyComponent">
         <div class="my_component">
-            <h1 t-out="props.title"/>
-            <p t-out="state.message"/>
+            <h1 t-out="this.props.value"/>
+            <p t-out="this.message()"/>
         </div>
     </t>
 </templates>
@@ -303,21 +281,18 @@ setup() {
 ### Event Handlers
 
 ```xml
-<button t-on-click="increment">Increment</button>
-<input t-on-change="onChange"/>
+<button t-on-click="this.increment">Increment</button>
 ```
 
 ### Loops and Conditions
 
 ```xml
-<!-- Loop -->
-<div t-foreach="state.records" t-as="record" t-key="record.id">
-    <span t-out="record.name"/>
-</div>
-
-<!-- Condition -->
-<div t-if="state.show">Visible when true</div>
-<div t-else="">Visible when false</div>
+<t t-name="my_module.DataComponent">
+    <div t-if="!this.records().length">No records</div>
+    <div t-foreach="this.records()" t-as="record" t-key="record.id">
+        <span t-out="record.name"/>
+    </div>
+</t>
 ```
 
 ---
@@ -328,20 +303,22 @@ setup() {
 
 ```javascript
 import { _t } from "@web/core/l10n/translation";
-
-this.message = _t("Hello World");
 ```
 
-### Translate with Parameters
+In a component with `message = signal("")`, translate when setting the message:
 
 ```javascript
-this.message = _t("Hello %(name)s", { name: "John" });
+greet(name) {
+    this.message.set(name ? _t("Hello %(name)s", { name }) : _t("Hello World"));
+}
 ```
 
 ### Translate in Template
 
 ```xml
-<span t-out="translate('Hello World')"/>
+<!-- Static template text is translated automatically. -->
+<span>Hello World</span>
+<span t-out="this.message()"/>
 ```
 
 ---
@@ -351,22 +328,19 @@ this.message = _t("Hello %(name)s", { name: "John" });
 ### Counter Component
 
 ```javascript
-import { Component, useState } from "@odoo/owl";
-import { _t } from "@web/core/l10n/translation";
+import { Component, signal } from "@odoo/owl";
 
 export class Counter extends Component {
   static template = "my_module.Counter";
 
-  setup() {
-    this.state = useState({ count: 0 });
-  }
+  count = signal(0);
 
   increment() {
-    this.state.count++;
+    this.count.set(this.count() + 1);
   }
 
   decrement() {
-    this.state.count--;
+    this.count.set(this.count() - 1);
   }
 }
 ```
@@ -375,9 +349,9 @@ export class Counter extends Component {
 <templates xml:space="preserve">
     <t t-name="my_module.Counter">
         <div class="counter">
-            <button class="btn btn-secondary" t-on-click="decrement">-</button>
-            <span t-out="state.count"/>
-            <button class="btn btn-secondary" t-on-click="increment">+</button>
+            <button class="btn btn-secondary" t-on-click="this.decrement">-</button>
+            <span t-out="this.count()"/>
+            <button class="btn btn-secondary" t-on-click="this.increment">+</button>
         </div>
     </t>
 </templates>
@@ -386,27 +360,19 @@ export class Counter extends Component {
 ### Data Loading Component
 
 ```javascript
-import { Component, useState, onWillStart } from "@odoo/owl";
-import { useService } from "@web/core/utils/hooks";
+import { Component, onWillStart, signal, usePlugin } from "@odoo/owl";
+import { ORM } from "@web/core/orm_plugin";
 
 export class DataComponent extends Component {
   static template = "my_module.DataComponent";
+  records = signal([]);
 
   setup() {
-    this.orm = useService("orm");
-    this.state = useState({
-      records: [],
-      loading: true,
+    const orm = usePlugin(ORM);
+    onWillStart(async (scope) => {
+      const records = await scope.run(() => orm.searchRead("my.model", [], ["name"], { limit: 10 }));
+      this.records.set(records);
     });
-
-    onWillStart(this.loadData);
-  }
-
-  async loadData() {
-    this.state.records = await this.orm.search("my.model", [], {
-      limit: 10,
-    });
-    this.state.loading = false;
   }
 }
 ```
@@ -459,5 +425,5 @@ export class Everything extends Component {
 
 ## References
 
-- OWL documentation
-- Odoo 20 Web framework docs
+- [Odoo 20 OWL components](https://www.odoo.com/documentation/20.0/developer/reference/frontend/owl_components.html)
+- [Bundled OWL](https://github.com/odoo/odoo/blob/20.0/addons/web/static/lib/owl/owl.js) · [View widget loader](https://github.com/odoo/odoo/blob/20.0/addons/web/static/src/views/widgets/widget.js) · [ORM plugin](https://github.com/odoo/odoo/blob/20.0/addons/web/static/src/core/orm_plugin.js)

@@ -38,9 +38,9 @@ Models:
 
 Security:
 
-- Access rights go in `security/ir.model.access.csv`.
+- Through Odoo 19, use `security/ir.model.access.csv` for ACLs and `security/<model>_security.xml` for `ir.rule` records.
+- On Odoo 20, use `security/ir.access.csv` for `ir.access` permissions and restrictions with `operation` and `domain`.
 - Groups go in `security/<module>_groups.xml`.
-- Record rules go in `security/<model>_security.xml`.
 
 Views:
 
@@ -117,18 +117,17 @@ Import groups should be ordered as:
 2. Odoo imports, sorted alphabetically or ASCIIbetically as used by the repo.
 3. Odoo addon imports, rarely and only when necessary.
 
-Example:
+Example for Odoo 19/20 with a declared `website` dependency:
 
 ```python
 import base64
 import re
 from datetime import datetime
 
-from odoo import Command, _, api, fields, models
-from odoo.fields import Domain
-from odoo.tools.safe_eval import safe_eval as eval
+from odoo import _, api, fields, models
+from odoo.fields import Command, Domain
 
-from odoo.addons.website.models.website import slug
+from odoo.addons.website.models.website import Website
 ```
 
 ## Python Idioms

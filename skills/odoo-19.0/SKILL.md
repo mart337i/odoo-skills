@@ -5,7 +5,9 @@ description: Odoo 19 development knowledge base covering actions, controllers, d
 
 # Odoo 19 Skill - Master Index
 
-Master index for all Odoo 19 development guides. Read the appropriate guide from `references/` based on your task.
+Use this pack for Odoo 19.0. Read the guide in `references/` for the task. For a migration, check the destination version's guide before choosing an API.
+
+Odoo 19 uses OWL 2, `ir.model.access` with `ir.rule`, and the `http` and `jsonrpc` controller route types. Verify version-sensitive examples against the target checkout (`$ODOO_SOURCE` when set). If the docs disagree with a schema or implementation, follow the target code and note the difference.
 
 ## Quick Reference
 
@@ -58,11 +60,9 @@ skills/odoo-19.0/
 
 ## Base Code Reference (Odoo 19)
 
-All guides are based on analysis of Odoo 19 source code:
-
-- `odoo/models.py` - ORM implementation
-- `odoo/fields.py` - Field types
-- `odoo/api.py` - Decorators
+- `odoo/orm/models.py` - ORM implementation
+- `odoo/orm/fields*.py` - Field types
+- `odoo/orm/decorators.py` - Decorators exported through `odoo.api`
 - `odoo/http.py` - HTTP layer
 - `odoo/exceptions.py` - Exception types
 - `odoo/tools/translate.py` - Translation system
@@ -72,4 +72,4 @@ All guides are based on analysis of Odoo 19 source code:
 ## External Documentation
 
 - [Odoo 19 Official Documentation](https://github.com/odoo/documentation/tree/19.0)
-- [Odoo 19 Developer Reference](https://github.com/odoo/documentation/blob/19.0/developer/reference/orm.rst)
+- [Odoo 19 ORM reference](https://www.odoo.com/documentation/19.0/developer/reference/backend/orm.html)
